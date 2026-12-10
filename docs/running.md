@@ -135,16 +135,18 @@ header. The top of the page always shows:
 - With no model loaded, a slow field of basalt columns on its own (8 frames a second, paused while the tab is hidden, one still
   frame under reduced motion).
 
-Under it, four tabs (keys `1` to `4`, `L` for the logs, or `#tab=req|slots|hw|logs` in the address):
+Under it, five tabs (keys `1` to `5`, `L` for the logs, or `#tab=req|perf|slots|hw|logs` in the address):
 
-- Requests: the queue, the recent requests, tokens per request, the last request, the best since the server started, the
-  conversation cache (`conversation`: `parked`, `bytes`, `evictions`, `refused`, `restored`, `restored_ms`) and the totals (`totals`).
+- Requests: the queue, the recent requests and the tokens-per-request chart.
+- Performance: the totals (`totals`), the throughput by concurrency (sampled from the live decode), the last request, the best
+  since the engine last loaded and the conversation cache (`conversation`: `parked`, `bytes`, `evictions`, `refused`, `restored`, `restored_ms`).
 - Slots: a card per slot with its current request, or for an idle slot its last one, its context and its drafting; past four
   slots, compact rows. With no model loaded the cards stay, empty.
-- Hardware: each card's load, power, temperature, VRAM and PCIe traffic, and the CPU, RAM, disk reads, experts in VRAM, driver and
-  uptime.
-- Logs: the console lines, all or warnings only. The engine's long cache lines are shown short (`cache: restored 187k tokens in
-  912 ms`); the log and `/api/logs` keep the raw line. The footer always shows the newest line and the request and token totals.
+- Hardware: each card's load, power, temperature, VRAM and PCIe traffic, and the CPU, RAM, disk reads, experts in VRAM, driver,
+  the process uptime with its start time, and when the engine last became ready.
+- Logs: the console lines, all or warnings only, with the buffer's range (how many lines it holds and from when to when) and the
+  lines lost since start. The engine's long cache lines are shown short (`cache: restored 187k tokens in 912 ms`); the log and
+  `/api/logs` keep the raw line. The footer always shows the newest line and the request and token totals.
 
 The engine's own figures, which the server asks for with `STATS` once the engine is ready:
 

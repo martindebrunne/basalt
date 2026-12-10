@@ -1702,6 +1702,7 @@ class StartFailureLog(unittest.TestCase):
         svc.engine, svc.vision, svc.before_load, svc.min_free_vram_mib = eng, None, None, 0
         svc.vram_reserve = None
         svc.stopping = threading.Event()
+        svc.engine_ready_at = None
         out = io.StringIO()
         with mock.patch.object(Service, "loaded", lambda self: False), \
                 mock.patch.object(Service, "_vision_down", lambda self: False), \
@@ -1710,6 +1711,7 @@ class StartFailureLog(unittest.TestCase):
                 svc.ensure_loaded()
         self.assertIn("[server] error: no room", out.getvalue())
         self.assertIn("[server] engine log: /x/engine.log", out.getvalue())
+        self.assertIsNone(svc.engine_ready_at)                 # only a success stamps it
 
 
     def test_the_engines_own_error_is_the_message(self):
@@ -2346,7 +2348,7 @@ class LiveRate(unittest.TestCase):
     def live(self, rows, now):
         """The live line for requests given as (slot, generated, max, started-ago, windows, window tokens)."""
         from types import SimpleNamespace
-        self.svc.engine = SimpleNamespace(batch=4)
+        self.svc.engine = SimpleNamespace(batch=4, max_context=CTX)
         self.svc.live_reqs = {}
         for i, (slot, n, mx, ago, w, wt) in enumerate(rows):
             st = {"busy": True, "slot": slot, "generated": n, "max_tokens": mx, "started": now - ago - 1,
@@ -2366,6 +2368,28 @@ class LiveRate(unittest.TestCase):
         # just after the first token: no rate
         self.assertEqual(self.live([(0, 1, 100, 0.1, 1, 1)], now), "[server] live | s1 tg=1/100 | total 0t/s")
         self.assertNotIn("acc=", self.live([(0, 454, 2048, 4.0, 150, 454)], now))      # exact figures only on the done line
+
+    def test_concurrency_stats_group_the_live_rates(self):
+        """live_line samples the aggregate decode rate by how many requests ran at once, on the shared accounting."""
+        now = time.time()
+        self.live([(0, 400, 2048, 4.0, 0, 0), (1, 300, 1024, 3.0, 0, 0)], now)     # two slots, 100 t/s each
+        self.assertEqual(self.svc.metrics()["conc_stats"], {"2": {"avg": 200.0, "max": 200.0, "n": 1}})
+        self.live([(2, 500, 1024, 5.0, 0, 0)], now)                                 # a solo row: its own bucket
+        self.assertEqual(self.svc.metrics()["conc_stats"]["1"], {"avg": 100.0, "max": 100.0, "n": 1})
+
+    def test_a_too_young_row_skips_the_sample(self):
+        """A sample needs every row aged past LIVE_MIN_S: a too-young one skips the tick, it does not pull the average down."""
+        now = time.time()
+        self.live([(0, 400, 2048, 4.0, 0, 0), (1, 30, 1024, 0.1, 0, 0)], now)
+        self.assertEqual(self.svc.metrics()["conc_stats"], {})
+
+    def test_concurrency_stats_reset_with_the_engine(self):
+        """The scaling figures are facts about the engine that produced them: a restarted engine starts its own."""
+        now = time.time()
+        self.live([(0, 400, 2048, 4.0, 0, 0)], now)
+        self.assertEqual(len(self.svc.metrics()["conc_stats"]), 1)
+        self.svc.engine.gen = 99
+        self.assertEqual(self.svc.metrics()["conc_stats"], {})
 
     def test_the_engine_counts_windows_per_thread(self):
         eng = ProcessEngine.__new__(ProcessEngine)
@@ -2869,6 +2893,9 @@ class UsageAndStatus(unittest.TestCase):
         self.assertEqual(s["last_timings"]["cache_n"], ClockedEngine.REUSED)
         self.assertIn("at", s["last_timings"])
         self.assertIsNone(s["context"]["elastic_kv_ceiling"])             # an engine without an elastic KV
+        self.assertIsInstance(s["process_started"], int)
+        self.assertGreaterEqual(s["process_uptime_s"], 0)
+        self.assertEqual(s["conc_stats"], {})
 
     def test_v1_status_elastic_kv_ceiling(self):
         """The ceiling is the engine's latest INFO elastic_kv_ceiling, as it moves."""
@@ -2973,6 +3000,15 @@ class SharingTheGpu(unittest.TestCase):
         self.assertTrue(self.engine.alive())
         self.assertEqual(self.req("/load", {}), (200, {"status": "loaded"}))
         self.assertEqual(self.engine.starts, 1)
+
+    def test_engine_ready_stamps_successful_loads(self):
+        """A successful load stamps engine_ready and /v1/status reports it; an engine never loaded has none."""
+        self.svc.unload()
+        self.assertIsNone(self.svc.engine_ready_at)
+        code, body = self.req("/v1/load", {})
+        self.assertEqual(code, 200)
+        self.assertIsInstance(self.svc.engine_ready_at, float)
+        self.assertIsInstance(body["engine_ready"], int)
 
     def test_unload_refused_while_a_request_runs(self):
         with self.svc.fifo:

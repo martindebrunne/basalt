@@ -575,6 +575,13 @@ vm.runInNewContext(fs.readFileSync(process.argv.slice(2).find(p => p.endsWith("a
       lastLog, logInstance, tickerText: $("#ticker-t").textContent, tickerLvl: $("#ticker").dataset.lvl,
       placeholder: $("#log").children.map(c => c.textContent),
     };
+    // a frame carrying the ring's own span: the status names what the buffer holds and what it lost
+    streams[1].push('event: logs\\ndata: ' + JSON.stringify({
+      lines: [], next: 3, instance_id: "s2", reset: false, dropped: false,
+      ring: { first_t: 100, last_t: 200, count: 3, capacity: 2000, dropped: 2 },
+    }) + '\\n\\n');
+    await flush();
+    out.ringStatus = $("#log-status").textContent;
     return out;
   };`, Object.assign(ctx, { streams, logPaths, timers }));
 ctx.run().then(o => process.stdout.write(JSON.stringify(o)));
@@ -604,6 +611,8 @@ ctx.run().then(o => process.stdout.write(JSON.stringify(o)));
             "lastLog": 0, "logInstance": "s2", "tickerText": "", "tickerLvl": "",
             "placeholder": ["The server restarted."],
         })
+        self.assertIn("3 lines from", o["ringStatus"])
+        self.assertIn("2 lost since start", o["ringStatus"])
 
     def test_three_slot_grid_storage_guard_and_hardware_panel(self):
         self.assertIn(".scards.n3, .scards.n4", APP_CSS)
@@ -680,3 +689,76 @@ process.stdout.write(JSON.stringify(ctx.out));
         self.assertEqual(re.findall(r'title="([^"]+ [\d.]+ GiB)"', o["hwHtml"]),
                          ["Experts 20.0 GiB", "Other 40.0 GiB", "Available 4.0 GiB"])
         self.assertIn("<dt>Page cache</dt><dd>16.0", o["hwHtml"])
+
+
+class PerformanceTab(unittest.TestCase):
+    """The Performance tab: the throughput-by-concurrency table, and the request list freed from it."""
+
+    def test_the_perf_pane_exists(self):
+        self.assertIn('id="p-perf"', (ROOT / "serve" / "web" / "index.html").read_text(encoding="utf-8"))
+        self.assertIn('const TABS = ["req", "perf", "slots", "hw", "logs"]', APP_JS)
+        self.assertIn(".rq.rq-list", APP_CSS)
+        self.assertIn(".perf { height: 100%;", APP_CSS)
+        self.assertIn(".perf .cap", APP_CSS)
+
+    @unittest.skipUnless(NODE, "needs node")
+    def test_the_perf_tab_draws_throughput_by_concurrency(self):
+        script = r"""
+const fs = require("fs"), vm = require("vm"), { TextDecoder } = require("util");
+const els = new Map();
+const makeEl = () => {
+  const n = {
+    children: [], dataset: {}, style: {}, textContent: "", innerHTML: "", title: "", hidden: false, value: "k1",
+    classList: { toggle() {}, add() {}, remove() {} },
+    addEventListener() {}, setAttribute() {}, removeAttribute() {}, hasAttribute: () => false,
+    querySelector: () => null, querySelectorAll: () => [],
+    append(...xs) { this.children.push(...xs); }, replaceChildren(...xs) { this.children = xs; },
+    get firstElementChild() { return this.children[0] || { style: {} }; },
+    get lastElementChild() { return this.children[this.children.length - 1] || { title: "" }; },
+  };
+  return n;
+};
+const getEl = sel => { if (!els.has(sel)) els.set(sel, makeEl()); return els.get(sel); };
+const ctx = {
+  document: { querySelector: getEl, addEventListener() {}, createElement: makeEl, hidden: false },
+  sessionStorage: { getItem: () => null, setItem() {} }, location: { hash: "", host: "localhost" },
+  fetch: () => new Promise(() => {}), ResizeObserver: class { observe() {} }, matchMedia: () => ({ matches: true }),
+  requestAnimationFrame() {}, setTimeout() { return 1; }, clearTimeout() {}, performance: { now: () => 0 },
+  devicePixelRatio: 1, window: { addEventListener() {} }, console,
+  AbortController: class { constructor() { this.signal = { aborted: false }; } abort() { this.signal.aborted = true; } },
+  TextDecoder,
+};
+vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8") + "\n" + fs.readFileSync(process.argv[3], "utf8") + `
+  setTab("perf");
+  M = { totals: {}, conc_stats: { "1": { avg: 100, max: 120, n: 3 }, "4": { avg: 200, max: 250, n: 2 } },
+        best: {}, conversation: {} };
+  drawPerf({ state: "idle" }, []);
+  const perf = $("#p-perf").innerHTML;
+  drawReq({ state: "idle", queue: [], queued: 0 }, [], 1);
+  M.conc_stats = {};
+  drawPerf({ state: "idle" }, []);
+  globalThis.out = { tab, perf, perfEmpty: $("#p-perf").innerHTML, req: $("#p-req").innerHTML, tabs: TABS };`, ctx);
+process.stdout.write(JSON.stringify(ctx.out));
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+            f.write(script)
+        self.addCleanup(os.unlink, f.name)
+        r = subprocess.run([NODE, f.name, str(ROOT / "serve" / "web" / "logs.js"), str(ROOT / "serve" / "web" / "app.js")],
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        o = json.loads(r.stdout)
+        self.assertEqual((o["tab"], o["tabs"]), ("perf", ["req", "perf", "slots", "hw", "logs"]))
+        self.assertIn("Throughput by concurrency", o["perf"])
+        self.assertIn("<td>4 ★</td>", o["perf"])                       # the highest total carries the star
+        self.assertIn("<td>1</td>", o["perf"])
+        self.assertIn('<td class="r">50</td>', o["perf"])              # 200 / 4 each
+        self.assertIn('<td class="r">100</td>', o["perf"])             # 100 / 1 each
+        self.assertIn('<td class="r">120</td>', o["perf"])             # the k=1 bucket's peak
+        self.assertIn('<td class="r">250</td>', o["perf"])             # the k=4 bucket's peak
+        self.assertIn('<td class="r">3</td>', o["perf"])               # samples
+        self.assertIn('<td class="r">2</td>', o["perf"])
+        self.assertIn("A peak is the best 2 s sample, not an instant.", o["perf"])
+        self.assertNotIn("Throughput by concurrency", o["perfEmpty"])  # no bucket: the pane stays empty
+        self.assertIn("rq rq-list", o["req"])
+        self.assertIn("rq-main", o["req"])
+        self.assertIn("rq-side", o["req"])
