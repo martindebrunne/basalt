@@ -137,6 +137,19 @@ runs:
         # an Arm64 runner builds for its own architecture; the x64 runner crosses with its x64 tools
         arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
 
+    - name: Ensure unzip (Windows)
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        # the ccache action unzips its Windows binary (a .zip) with unzip through sh.exe, and the runner image no
+        # longer ships it; choco's shim directory goes on the path so the action's own shell finds unzip
+        if ! command -v unzip >/dev/null 2>&1; then
+          choco install unzip -y --no-progress
+          echo "C:\ProgramData\chocolatey\bin" >> "$GITHUB_PATH"
+          PATH="$PATH:/c/ProgramData/chocolatey/bin"
+        fi
+        command -v unzip >/dev/null 2>&1 || { echo "unzip is still not on PATH after the install"; exit 1; }
+
     - uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
       with:
         # One key a job. The action saves under <key>-<timestamp> and restores the newest cache whose name starts with
