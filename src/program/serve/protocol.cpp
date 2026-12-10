@@ -104,6 +104,7 @@ void last_look_dump(const char* why) {
 void Runtime::report_conversations(long long restored, double restored_ms) {
     if (!conversations) return;
     report_park_pool();
+<<<<<<< HEAD
     // The disk tier's figures ride along, under their own names: a write or a read that went to disk is not the RAM
     // tier's, and a counter that mixes them cannot tell a tier that is working from one that is refused.
     basalt::protocol::DiskFigures df;
@@ -131,7 +132,9 @@ void Runtime::report_conversations(long long restored, double restored_ms) {
     }
     basalt::protocol::emit_text(basalt::protocol::conversation_line(conversations->size(), conversations->bytes(),
                                                                     conversations->evictions(), parking_refusals.total(),
-                                                                    restored, restored_ms, disk_figures));
+                                                                    restored, restored_ms, disk_figures,
+                                                                    (long long) restores_ram_,
+                                                                    (long long) restores_disk_));
 }
 
 bool Runtime::capture_admit(uint64_t need, uint64_t floor, basalt::core::Admission* verdict) {
