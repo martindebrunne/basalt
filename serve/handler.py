@@ -1024,7 +1024,7 @@ def make_handler(target: Service | Router):
             lines, _ = shared.logs.since(0, CAPACITY)
             out = [f"{x['id']} {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(x['t']))} "
                    f"[{x['src']}] [{x['lvl']}] {x['msg']}" for x in lines]
-            body = ("\n".join(out) + "\n").encode()
+            body = ("\n".join(out) + "\n" if out else "").encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Content-Disposition", 'attachment; filename="basalt-logs.txt"')

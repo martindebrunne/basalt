@@ -985,8 +985,8 @@ $("#log-download").onclick = async () => {
 };
 function clearLog(note) {
   logCount = 0; warnCount = 0; errCount = 0; filterLabels();
-  if (logFilter !== "all") applyFilter();
   const d = document.createElement("div"); d.className = "empty"; d.textContent = note; logEl.replaceChildren(d);
+  if (logFilter !== "all") applyFilter();   // after the replace: the note belongs to the emptied list
   text($("#ticker-t"), "");
   $("#ticker").dataset.lvl = "";
 }

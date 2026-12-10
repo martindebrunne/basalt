@@ -144,8 +144,9 @@ QUIT_DISK_S = 300.0      # ... with a disk tier: it writes the conversations it 
 
 
 def conversation_facts(line: str) -> dict:
-    """The facts of a `CONV` line (`CONV parked=N bytes=N evictions=N refused=N[ restored=N restored_ms=X]`): the cache's figures
-    after a park or, with restored and restored_ms, after a restore."""
+    """The k=v pairs of a `CONV` line (`CONV parked=N bytes=N evictions=N refused=N[ restored=N restored_ms=X]
+    [ disk=N disk_bytes=N][ restores_ram=N restores_disk=N]`): the cache's figures after a park or, with restored
+    and restored_ms, after a restore; the disk tier's residence and the restores each tier served when present."""
     facts = {}
     for kv in line.split()[1:]:
         k, _, v = kv.partition("=")
