@@ -599,7 +599,7 @@ function drawPerf(live, reqs) {
   html($("#p-perf"), `<div class="perf"><div class="perf-col">${sessionList(M.totals)}${concurrencyPane(M.conc_stats)}</div>`
     + `<div class="perf-col">${lastList(reqs, M.best || {})}${cacheList(M.conversation, live)}</div></div>`);
 }
-// aggregate decode throughput grouped by how many requests the engine decodes at once: the scaling story, sampled by live_line every 2 s
+// aggregate decode throughput grouped by how many decode slots the engine occupies at once: the scaling story, sampled by live_line every 2 s
 function concurrencyPane(cs) {
   const ks = cs ? Object.keys(cs).map(Number).filter(k => num(k) && cs[k] && num(cs[k].n) && cs[k].n > 0).sort((a, b) => a - b) : [];
   if (!ks.length) return "";
@@ -613,7 +613,7 @@ function concurrencyPane(cs) {
   }).join("");
   return `<h3>Throughput by concurrency</h3><table class="mini"><thead><tr><th>At once</th>`
     + `<th class="r">Total t/s</th><th class="r">Each t/s</th><th class="r">Peak</th><th class="r">Samples</th></tr></thead><tbody>${rows}</tbody></table>`
-    + `<p class="cap">Decode throughput (tokens per second), sampled every 2 s while generating, grouped by how many requests the engine decoded at once, since the engine last loaded. That count is the requests decoding, up to the batch's slots, not the requests left waiting behind them (the queue is the Requests tab's figure). Total sums the decoding requests; Each is their average. The star marks the concurrency with the highest total. A peak is the best 2 s sample, not an instant.</p>`;
+    + `<p class="cap">Decode throughput (tokens per second), sampled every 2 s while generating, grouped by how many decode slots the engine occupied at once, since the engine last loaded. That count is the distinct batch slots decoding, up to the engine's batch; a slot shared by several requests counts once; the waiting requests are the Requests tab's queue figure. Total sums the requests decoding on them; Each is the average per occupied slot. The star marks the concurrency with the highest total. A peak is the best 2 s sample, not an instant.</p>`;
 }
 
 /* ---- Hardware: 1-2 cards get the rich columns, 3-4 the compact ones, 5+ a table; the System column at the right ---- */

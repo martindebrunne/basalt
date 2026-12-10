@@ -243,7 +243,7 @@ class Service:
         self.waiting: dict[int, dict] = {}              # single stream: requests waiting for the turn
         self.best: dict[str, dict] = {}                 # fastest whole request of this engine: "decode", "prefill"
         self._best_gen = getattr(self.engine, "gen", 0)  # the engine process the figures came from
-        self.conc_stats: dict[int, list] = {}           # aggregate decode rate sampled by how many requests the engine decodes: k -> [sum, count, max]; shared on accounting, reset with the engine gen
+        self.conc_stats: dict[int, list] = {}           # aggregate decode rate sampled by how many decode slots the engine decodes on: k -> [sum, count, max]; shared on accounting, reset with the engine gen
         self.history = collections.deque(maxlen=500)    # finished requests, newest last
         self.requests_done = 0                           # finished requests since start
         self.totals = {"prompt": 0, "reused": 0, "written": 0, "prompt_ms": 0.0, "decode_ms": 0.0}   # their sums
@@ -1650,8 +1650,9 @@ class Service:
 
     def live_line(self, now: float) -> str | None:
         """One line for every request that is generating; None when none is.  The line's total sums every
-        generating request; the conc_stats figure sums only the ones the engine decodes (the rows holding a
-        slot), so a deep queue's waiting requests neither key the sample nor dilute its rate."""
+        generating request; the conc_stats figure sums the ones the engine decodes and keys them by the
+        DISTINCT decode slots they occupy (a slot shared by several requests counts once), so the axis is how
+        wide the batch decodes, up to the engine's batch.  A too-young decoding row still skips the sample."""
         with self.status_lock:
             reqs = [st for st, _ in self.live_reqs.values()] or ([self.status] if self.status.get("busy") else [])
             rows = []
@@ -1663,7 +1664,7 @@ class Service:
         if not rows:
             return None
         parts, total, run_total = [], 0.0, 0.0
-        decoding = 0                                    # the requests the engine runs: the rows holding a slot
+        slots = set()                                   # the distinct decode slots occupied, counted once each
         spoiled = False                                 # a decoding row too young for a rate skips the sample
         for slot, st in sorted(rows, key=lambda r: r[0]):
             seen = now - st["first_token"]
@@ -1673,11 +1674,11 @@ class Service:
             else:
                 total += rate
                 if slot >= 0:
-                    decoding += 1
+                    slots.add(slot)
                     run_total += rate
             parts.append(f"{slot_tag(None if slot < 0 else slot)} tg={st['generated']}/{st.get('max_tokens')}"
                          + (f" {rate:.1f}t/s" if rate is not None else ""))
-        conc_k = None if spoiled else decoding
+        conc_k = None if spoiled else len(slots)
         if conc_k:
             with self.status_lock:                      # shared across replicas; _progress does not hold it, live_line released it above
                 b = self.accounting.conc_stats.setdefault(conc_k, [0.0, 0, 0.0])
