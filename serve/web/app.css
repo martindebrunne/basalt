@@ -468,6 +468,7 @@ table.mini td { padding: 4px 8px 4px 0; font-size: 12px; line-height: 16px; bord
 #log .warn span, #log .warn u { color: var(--warn); }
 #log .err span, #log .err u { color: var(--err); }
 #log.warnonly > div:not(.warn):not(.err):not(.empty) { display: none; }
+#log.erronly > div:not(.err):not(.empty) { display: none; }
 #log > div:last-child:not(.warn):not(.err):not(.empty) span { color: var(--fg); }
 #log .empty { display: block; color: var(--fg-3); }
 

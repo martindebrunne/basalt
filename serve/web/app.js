@@ -389,8 +389,13 @@ function drawExperts(eng, r, peers) {
   const resident = !eng.spill && num(eng.expert_slots) && num(eng.expert_total) && eng.expert_total > 0 && eng.expert_slots >= eng.expert_total;
   const peer = r && num(r.pcie_share) ? r.pcie_share : null, hit = resident ? 1 : r && num(r.hit_rate) ? r.hit_rate : null;
   const spill = eng.spill, ssd = spill ? (r && num(r.ssd_share) ? r.ssd_share : hit == null ? null : 0) : 0;
-  const tiers = [["VRAM", T_VRAM, hit == null ? null : hit * (1 - (peer || 0)), "t0"]];
-  if (peer != null) tiers.push([peers > 1 ? BTI18N.t('experts.peerCards', { n: peers }) : peers === 1 ? BTI18N.t('experts.peerCard') : BTI18N.t('experts.overPcie'), T_PEER, peer, "t1"]);
+  // with several cards the tiers name them: which GPU holds the experts is what the split is about
+  const gnames = (((M.hardware_static || {}).gpus) || []).map(g => shortGpu(g.name));
+  const peerNames = gnames.slice(1, peers + 1);
+  const peerBase = peers > 1 ? BTI18N.t('experts.peerCards', { n: peers }) : peers === 1 ? BTI18N.t('experts.peerCard') : BTI18N.t('experts.overPcie');
+  const peerLabel = peerNames.length ? `${peerBase} · ${peerNames.join(", ")}` : peerBase;
+  const tiers = [[peers ? `VRAM · ${gnames[0] || "GPU 0"}` : "VRAM", T_VRAM, hit == null ? null : hit * (1 - (peer || 0)), "t0"]];
+  if (peer != null) tiers.push([peerLabel, T_PEER, peer, "t1"]);
   tiers.push(["CPU · RAM", T_CPU, hit == null ? null : Math.max(0, (1 - hit) * (1 - (peer || 0)) - (ssd || 0)), "t2"]);
   if (spill) tiers.push(["SSD", T_SSD, ssd, "t3"]);
   $(".exp").classList.toggle("spill", !!spill);
@@ -402,7 +407,11 @@ function drawExperts(eng, r, peers) {
   html($("#exp-key"), spill ? `<span class="warn"><b>${esc(BTI18N.t('experts.ssdLine', { n: spill.experts, gib: gb }))}</b></span>`
     : map ? `<span>${esc(BTI18N.t('experts.shownLine', { shown: fmt(map.tier.length), total: fmt(map.total), per: fmt(Math.max(1, Math.round(map.total / map.tier.length))) }))}</span>`
     : `<span>${held ? esc(BTI18N.t('experts.heldInVramLine', { slots: fmt(eng.expert_slots), total: fmt(eng.expert_total) })) : ""}</span><span>${resident ? esc(BTI18N.t('experts.allInVram')) : hit == null ? (r ? esc(BTI18N.t('experts.noLookupsReported')) : esc(BTI18N.t('experts.noRequestYet'))) : esc(BTI18N.t('experts.lastRequestLookups'))}</span>`);
-  if (map) return drawExpertMap(map);
+  if (map) {
+    drawExpertMap(map);
+    if (peers) $("#exp-map").title += ` Light: ${gnames[0] || "GPU 0"}; blue: the peer card${peerNames.length ? ` (${peerNames.join(", ")})` : ""}.`;
+    return;
+  }
   actFeed(null);
   drawSplit(tiers, hit == null ? "" : [BTI18N.t('experts.splitTitle', { cells: SPLIT_CELLS }), held].filter(Boolean).join("\n"));
 }
@@ -463,7 +472,8 @@ function drawTabs(live, reqs, slots, total, G) {
 }
 function drawPanes() {
   TABS.forEach(t => { $(`#p-${t}`).hidden = t !== tab; });
-  $("#lfilter").hidden = tab !== "logs"; if (tab !== "logs") $("#jump").hidden = true;
+  $("#lfilter").hidden = $("#lexport").hidden = tab !== "logs";
+  if (tab !== "logs") $("#jump").hidden = true;
   if (tab === "logs" && follow) logEl.scrollTop = logEl.scrollHeight;   // a hidden log cannot scroll; catch up when shown
 }
 
@@ -678,11 +688,15 @@ function lastList(reqs, best) {
 }
 function cacheList(conv, live) {
   const up = !["unloaded", "asleep", "loading"].includes(live.state) && conv, refused = up && num(conv.refused) && conv.refused > 0;
-  if (!cached(conv, live) && !refused) return "";
+  const onDisk = up && num(conv.disk) && conv.disk > 0;
+  if (!cached(conv, live) && !refused && !onDisk) return "";
   return `<h3>${esc(BTI18N.t('requests.conversationCache'))}</h3><dl class="kv">${cached(conv, live) ? kv(esc(BTI18N.t('requests.cached')), esc(BTI18N.t('requests.chatCachedLine', { n: conv.parked, gib: gib(conv.bytes) }))) : ""}`
+    + (onDisk ? kv(esc(BTI18N.t('requests.onDisk')), esc(BTI18N.t('requests.onDiskLine', { n: conv.disk, gib: gib(conv.disk_bytes) }))) : "")
     + (num(conv.evictions) && cached(conv, live) ? kv(esc(BTI18N.t('requests.evictedToMakeRoom')), fmt(conv.evictions)) : "")
     + (refused ? kv(esc(BTI18N.t('requests.parkingRefused')), fmt(conv.refused)) : "")
-    + (num(conv.restored) && cached(conv, live) ? kv(esc(BTI18N.t('requests.lastRestore')), num(conv.restored_ms) ? esc(BTI18N.t('requests.restoredTimed', { tokens: fmt(conv.restored), ms: Math.round(conv.restored_ms) })) : esc(BTI18N.t('requests.restoredPlain', { tokens: fmt(conv.restored) }))) : "") + `</dl>`;
+    + (num(conv.restored) && cached(conv, live) ? kv(esc(BTI18N.t('requests.lastRestore')), num(conv.restored_ms) ? esc(BTI18N.t('requests.restoredTimed', { tokens: fmt(conv.restored), ms: Math.round(conv.restored_ms) })) : esc(BTI18N.t('requests.restoredPlain', { tokens: fmt(conv.restored) }))) : "")
+    + (up && (num(conv.restores_ram) || num(conv.restores_disk))
+      ? kv(esc(BTI18N.t('requests.restoredFrom')), esc(BTI18N.t('requests.restoredFromLine', { ram: fmt(conv.restores_ram), disk: fmt(conv.restores_disk) }))) : "") + `</dl>`;
 }
 function sessionList(t) {
   const n = t && num(t.requests) ? t : null;
@@ -897,7 +911,26 @@ function shortLog(msg) {
   return m ? BTI18N.t('logs.restoredLine', { tokens: k(+m[1]), ms: Math.round(+m[2]) }) : msg;
 }
 const logEl = $("#log"), MAXLOG = 400;
-let logCount = 0, warnCount = 0, follow = true;
+let logCount = 0, warnCount = 0, errCount = 0, follow = true;
+let logFilter = "all";
+// the counts ride on the filter buttons, so an empty filtered list reads as empty, not as broken
+function filterLabels() {
+  const w = $('#lfilter button[data-f="warn"]'), e = $('#lfilter button[data-f="err"]');
+  const wt = warnCount ? `${BTI18N.t('static.main.warnings')} (${fmt(warnCount)})` : BTI18N.t('static.main.warnings');
+  const et = errCount ? `${BTI18N.t('static.main.errors')} (${fmt(errCount)})` : BTI18N.t('static.main.errors');
+  if (w.textContent !== wt) w.textContent = wt;
+  if (e.textContent !== et) e.textContent = et;
+}
+function applyFilter() {
+  logEl.querySelector(".filter-note")?.remove();
+  if (logFilter === "all") return;
+  const want = logFilter === "err" ? ["err"] : ["warn", "err"];
+  if ([...logEl.children].some(d => want.includes(d.className))) return;
+  const d = document.createElement("div");
+  d.className = "empty filter-note";
+  d.textContent = logFilter === "err" ? BTI18N.t('logs.noErrors') : BTI18N.t('logs.noWarnOrErr');
+  logEl.append(d);
+}
 const srcTag = s => s === "srv" ? BTI18N.t('ui.server') : s === "eng" ? BTI18N.t('ui.engine') : s;
 function lineEl(e) {
   const d = document.createElement("div");
@@ -914,6 +947,8 @@ function append(lines) {
   logEl.append(...lines.map(lineEl));
   while (logEl.childElementCount > MAXLOG) logEl.firstChild.remove();
   logCount += lines.length; warnCount += lines.filter(l => l.lvl === "warn" || l.lvl === "err").length;
+  errCount += lines.filter(l => l.lvl === "err").length;
+  filterLabels(); if (logFilter !== "all") applyFilter();
   const z = lines[lines.length - 1];
   text($("#ticker-t"), `${clock(z.t * 1000)}  ${srcTag(z.src)}  ${shortLog(z.msg)}`);
   $("#ticker").dataset.lvl = z.lvl;
@@ -925,11 +960,37 @@ $("#jump").onclick = () => { follow = true; logEl.scrollTop = logEl.scrollHeight
 $("#lfilter").addEventListener("click", e => {
   const b = e.target.closest("button[data-f]"); if (!b) return;
   $("#lfilter").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
-  logEl.classList.toggle("warnonly", b.dataset.f === "warn");
+  logFilter = b.dataset.f;
+  logEl.classList.toggle("warnonly", logFilter === "warn");
+  logEl.classList.toggle("erronly", logFilter === "err");
+  applyFilter();
   if (follow) logEl.scrollTop = logEl.scrollHeight;
 });
+async function fetchLogsExport() {
+  const r = await fetch("api/logs/export", { cache: "no-store",
+    headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {} });
+  return r.text();
+}
+$("#log-copy").onclick = async () => {
+  const text = await fetchLogsExport();
+  const done = () => { $("#log-copy").textContent = "Copied"; setTimeout(() => { $("#log-copy").textContent = "Copy"; }, 1500); };
+  try { await navigator.clipboard.writeText(text); done(); }
+  catch (_) {
+    const t = document.createElement("textarea"); t.value = text; document.body.append(t); t.select();
+    document.execCommand("copy"); t.remove(); done();
+  }
+};
+$("#log-download").onclick = async () => {
+  const text = await fetchLogsExport();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  a.download = `basalt-logs-${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.txt`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
 function clearLog(note) {
-  logCount = 0; warnCount = 0;
+  logCount = 0; warnCount = 0; errCount = 0; filterLabels();
+  if (logFilter !== "all") applyFilter();
   const d = document.createElement("div"); d.className = "empty"; d.textContent = note; logEl.replaceChildren(d);
   text($("#ticker-t"), "");
   $("#ticker").dataset.lvl = "";

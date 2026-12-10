@@ -41,6 +41,7 @@ from serve.router import POOL_PREFIX_CHARS, Router
 from serve.startup import RETRY_AFTER_S
 from serve.service import LOG_FIRST_LINES, LOG_MAX_LINES, QUEUE_BEAT_S, Service, _debug_req
 from serve.api.structured import anthropic_format, check_format
+from serve.util.logbuf import CAPACITY
 from serve.util.text import stop_strings
 from serve.util.ui_state import UIState, stream_state
 
@@ -585,6 +586,9 @@ def make_handler(target: Service | Router):
             elif path == "/api/logs":
                 if self._authorized():
                     self._logs()
+            elif path == "/api/logs/export":
+                if self._authorized():
+                    self._logs_export()
             elif path == "/api/logs/stream":
                 if self._authorized():
                     stream_logs(self, shared.logs)
@@ -1021,6 +1025,20 @@ def make_handler(target: Service | Router):
                 min(number("limit", LOG_MAX_LINES), LOG_MAX_LINES)
             lines, last = shared.logs.since(after or 0, limit)
             self._json(200, {"lines": lines, "last": last})
+
+        def _logs_export(self):
+            """GET /api/logs/export: every line the ring holds, as plain text - what Copy and Download send."""
+            lines, _ = shared.logs.since(0, CAPACITY)
+            out = [f"{x['id']} {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(x['t']))} "
+                   f"[{x['src']}] [{x['lvl']}] {x['msg']}" for x in lines]
+            body = ("\n".join(out) + "\n").encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="basalt-logs.txt"')
+            self.send_header("Content-Length", str(len(body)))
+            self._cors()
+            self.end_headers()
+            self.wfile.write(body)
 
         def _sse(self):
             if self.sse_open:

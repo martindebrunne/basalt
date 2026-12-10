@@ -383,6 +383,18 @@ class Http(unittest.TestCase):
         self.assertEqual([x["id"] for x in self.call("/api/logs?limit=2")[1]["lines"]], [5, 6])
         self.assertEqual(self.call("/api/logs?after=x")[1]["last"], 6)                  # a bad id: the newest lines
 
+    def test_logs_export_is_the_whole_ring_as_text(self):
+        self.svc.logs.add("srv", "first")
+        self.svc.logs.add("eng", "basalt: error: CUDA boom")
+        with urllib.request.urlopen(self.base + "/api/logs/export", timeout=3) as r:
+            self.assertIn("text/plain", r.headers["Content-Type"])
+            self.assertIn("attachment", r.headers["Content-Disposition"])
+            body = r.read().decode()
+        lines = body.strip().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[0].endswith("[srv] [info] first"))
+        self.assertTrue(lines[1].endswith("[eng] [err] basalt: error: CUDA boom"))
+
     def test_logs_without_after_are_the_newest_300(self):
         for i in range(400):
             self.svc.logs.add("srv", f"n{i}")
