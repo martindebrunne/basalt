@@ -110,6 +110,20 @@ assert.ok(ctx.noteGone, "the note leaves with the filter");
 assert.ok(ctx.cacheHtml.includes("On disk") && ctx.cacheHtml.includes("4 chats")
   && ctx.cacheHtml.includes("5 from RAM · 7 from disk"), "the cache panel shows the disk tier and the restore split");
 
+// Verify the experts split names the cards when more than one holds experts.
+const gpuCtx = { ...ctx };
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../web/app.js"), "utf8") + `
+  M = {
+    hardware_static: { gpus: [{ index: 0, name: "NVIDIA GeForce RTX 5090" },
+                              { index: 1, name: "NVIDIA GeForce RTX 3090" }] },
+    hardware: { gpus: [{ index: 0 }, { index: 1 }] },
+    experts_map: null,
+  };
+  drawExperts({ expert_slots: 3, expert_total: 3 }, { pcie_share: 0.3, hit_rate: 0.7 }, 1);
+  globalThis.legHtml = $("#exp-leg").innerHTML;`, gpuCtx);
+assert.ok(gpuCtx.legHtml.includes("VRAM · RTX 5090"), "the main tier names its card");
+assert.ok(gpuCtx.legHtml.includes("Peer card · RTX 3090"), "the peer tier names its card");
+
 // Verify app.js tolerates restricted sessionStorage (private mode / sandboxed iframe).
 const restrictedCtx = {
   ...ctx,
