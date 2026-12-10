@@ -1169,8 +1169,9 @@ public:
         return true;
     }
     /// Slot `b`'s session backs `positions` positions; while the experts want room back (pool_yield) or the pool is short,
-    /// idle conversations (other than b's, the solo one only with `solo`) leave VRAM. Refused when none is left to go; an
-    /// error when a window beside one's write failed (pool_park).
+    /// idle conversations (other than b's, the solo one only with `solo`) leave VRAM, and at a starving pressure an
+    /// occupied slot gives its cells back (cede_occupied). Refused when none is left to go; an error when a window
+    /// beside one's write failed (pool_park).
     basalt::model::Result pool_back(int b, int64_t positions, bool solo) {
         basalt::model::ModelSession& s = *sessions_[(size_t) b];
         bool failed = false;
@@ -1223,19 +1224,21 @@ public:
         int best = -1;
         for (int o = 0; o < (int) bs.size(); ++o) {
             const BSlot& sl = bs[(size_t) o];
-            if (o == exclude || !sl.active || sl.swapped || sl.partial || o == park_keep) continue;
+            if (o == exclude || !sl.active || sl.swapped || sl.partial || sl.stop || o == park_keep) continue;
             if (best < 0 || sl.ids.size() < bs[(size_t) best].ids.size()) best = o;
         }
         if (best < 0) return false;
+        if (!swap_out(best)) return false;   // said before: a swap that fails logs its own reason
         basalt::log::info("basalt serve", "KV pool: the experts starve beside the KV; slot %d gives its cells back", best);
-        return swap_out(best);
+        return true;
     }
     /// Before slot `b` backs `positions` positions: while the model's experts want room back (kv_room_wanted), idle
     /// conversations other than b's leave VRAM, the longest idle first, so that cached KV never holds the card that the
     /// experts give up to running conversations - each to RAM or the disk tier: one neither keeps stays (pool_park's
     /// yield), since its next turn would read it all again, and is not offered again in that idle spell (park_refused).
-    /// True when one left: the experts then take the room the back leaves. `failed`: a window beside a write failed
-    /// (pool_park), and no other conversation leaves.
+    /// At a starving pressure with no idle conversation left to park, the occupied slot with the least conversation
+    /// gives its cells back (cede_occupied). True when one left: the experts then take the room the back leaves.
+    /// `failed`: a window beside a write failed (pool_park), and no other conversation leaves.
     bool pool_yield(int b, int64_t positions, bool solo, bool& failed) {
         // An idle conversation keeps its KV until the work beside it has run the park's grace (park_grace.hpp):
         // until then the cells a back needs come from the expert cache, a few slots against moving the conversation

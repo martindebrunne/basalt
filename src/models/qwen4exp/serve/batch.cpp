@@ -19,7 +19,7 @@ uint64_t QfnEngine::row_hash(int t) {
 }
 
 // The decode pressure the adaptive park reads (program/serve/park_grace.hpp): the last sample, or 0 once no
-// window has run for a minute - a past tug-of-war's figure must not park a fresh conversation.
+// window has run for kPressureFreshS - a past tug-of-war's figure must not park a fresh conversation.
 double QfnEngine::decode_pressure() const {
     if (pressure_at_ == Clock::time_point{}) return 0.0;
     return std::chrono::duration<double>(Clock::now() - pressure_at_).count() <= kPressureFreshS ? pressure_ : 0.0;
@@ -120,8 +120,8 @@ bool QfnEngine::round_begin(int running, std::string& e) {
         ba_ms += std::chrono::duration<double, std::milli>(Clock::now() - ta).count();
         if (ba_win % 2000 == 0 && ba_win > 0) {   // the swap rate and the hit rate over the last 2000 windows
             const int64_t h = drive.d.cache_hits, m = drive.d.multi_misses;
-            // the digest: what the slots back and the caches hold now; the figures are per window, so the idle
-            // gaps between them are not in it
+            // the digest: what the slots back and the caches hold now, on the main card (a split's stages are not
+            // in it); the figures are per window, so the idle gaps between them are not in it
             std::string backed;
             if (!bslot_ss.empty())
                 for (size_t b = 0; b < bslot_ss[0].size(); ++b) {

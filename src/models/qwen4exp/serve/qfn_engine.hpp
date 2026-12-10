@@ -692,7 +692,9 @@ private:
     double pressure_ = 0;
     Clock::time_point pressure_at_{};
     double decode_pressure() const;
-    static constexpr double kPressureFreshS = 60.0;   ///< a sample older than this (no window ran for it) is stale
+    // above the worst-case 256-window sampling cadence under thrash (a slow window would otherwise outlast it,
+    // and the signal would die between samples when the contention is worst)
+    static constexpr double kPressureFreshS = 120.0;   ///< a sample older than this (no window ran for it) is stale
 
     int init_prompt();
     int init_verify();
