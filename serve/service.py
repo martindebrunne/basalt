@@ -1653,7 +1653,9 @@ class Service:
         """One line for every request that is generating; None when none is.  The line's total sums every
         generating request; the conc_stats figure sums the ones the engine decodes and keys them by the
         DISTINCT decode slots they occupy (a slot shared by several requests counts once), so the axis is how
-        wide the batch decodes, up to the engine's batch.  A too-young decoding row still skips the sample."""
+        wide the batch decodes, up to the engine's batch.  A too-young decoding row still skips the sample.
+        The line carries `k=<n>`, the distinct decode slots of that sample, so a pulled ring reads the
+        concurrency without counting slot tags."""
         with self.status_lock:
             reqs = [st for st, _ in self.live_reqs.values()] or ([self.status] if self.status.get("busy") else [])
             rows = []
@@ -1686,7 +1688,9 @@ class Service:
                 b[0] += run_total; b[1] += 1
                 if run_total > b[2]:
                     b[2] = run_total
-        return "[server] live | " + " | ".join(parts) + f" | total {total:.0f}t/s"
+        return ("[server] live | " + " | ".join(parts)
+                + (f" | k={conc_k}" if conc_k else "")
+                + f" | total {total:.0f}t/s")
 
     def _progress(self, last_print, every=1.0, st=None):
         """Print progress while a request runs: its prompt read, then the shared live line. The common case, nothing

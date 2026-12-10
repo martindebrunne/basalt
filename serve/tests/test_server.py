@@ -2353,11 +2353,11 @@ class LiveRate(unittest.TestCase):
     def test_live_line_lists_every_generating_slot(self):
         now = time.time()
         self.assertEqual(self.live([(0, 454, 2048, 4.0, 150, 454)], now),
-                         "[server] live | s1 tg=454/2048 113.5t/s | total 114t/s")
+                         "[server] live | s1 tg=454/2048 113.5t/s | k=1 | total 114t/s")
         line = self.live([(0, 400, 2048, 4.0, 100, 400), (1, 300, 1024, 3.0, 0, 0), (2, 100, 512, 2.0, 50, 100),
                           (3, 0, 512, 1.0, 0, 0)], now)
         self.assertEqual(line, "[server] live | s1 tg=400/2048 100.0t/s | s2 tg=300/1024 100.0t/s | "
-                               "s3 tg=100/512 50.0t/s | s4 tg=0/512 0.0t/s | total 250t/s")
+                               "s3 tg=100/512 50.0t/s | s4 tg=0/512 0.0t/s | k=4 | total 250t/s")
         self.assertIsNone(self.live([], now))
         # just after the first token: no rate
         self.assertEqual(self.live([(0, 1, 100, 0.1, 1, 1)], now), "[server] live | s1 tg=1/100 | total 0t/s")
