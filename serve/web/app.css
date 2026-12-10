@@ -372,7 +372,7 @@ table.mini td { padding: 4px 8px 4px 0; font-size: 12px; line-height: 16px; bord
 .gpu.one .gch3 .sb-ch, .gpu.two .gch3 .sb-ch { flex: 1; height: auto; min-height: 30px; }
 .hw { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 56px; }
 .hw-g, .hw-s { min-height: 0; }
-.hw-s { height: 100%; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; }
+.hw-s { height: 100%; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; overflow-y: auto; }
 .hw-s .blk { display: flex; flex-direction: column; gap: 8px; }
 .hw-s > * { flex: none; }
 .ccd { display: grid; grid-template-columns: 52px 1fr 40px; align-items: center; gap: 10px; font: 400 12px/1 var(--font-mono); color: var(--fg-3); }
