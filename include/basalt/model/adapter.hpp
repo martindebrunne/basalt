@@ -465,6 +465,10 @@ public:
     /// when none. Without them the read borrows from the experts (and gives them back after it), so while it is above 0
     /// idle conversations leave VRAM before the read starts, as for kv_room_wanted.
     virtual uint64_t prompt_room_wanted(int64_t tokens) { (void) tokens; return 0; }
+    /// The decode pressure: the CPU experts the slots' rows routed to per layer-window over the last windows, all
+    /// slots together (0: none measured).  The adaptive park reads it (program/serve/park_grace.hpp): a high
+    /// pressure means the expert cache starves beside the KV, and an idle conversation gives its room sooner.
+    virtual double decode_pressure() const { return 0.0; }
     /// Between windows, once caches gave room back: the experts take what is free.
     virtual void kv_room_take() {}
     /// An elastic KV's ceiling (core/elastic_kv.hpp): the positions the session can back before the expert cache would go below

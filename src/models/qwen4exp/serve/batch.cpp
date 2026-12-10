@@ -18,6 +18,13 @@ uint64_t Engine::row_hash(int c, int t) {
     return h;
 }
 
+// The decode pressure the adaptive park reads (program/serve/park_grace.hpp): the last sample, or 0 once no
+// window has run for a minute - a past tug-of-war's figure must not park a fresh conversation.
+double QfnEngine::decode_pressure() const {
+    if (pressure_at_ == Clock::time_point{}) return 0.0;
+    return std::chrono::duration<double>(Clock::now() - pressure_at_).count() <= kPressureFreshS ? pressure_ : 0.0;
+}
+
 // Before each round of the shared engine: the adaptive tier follows what all the slots' rows route (a round every
 // --adapt-every windows).  Its steps are taken once their copies are done; the copies out of the RAM tier (which may read the
 // experts file) are queued from a worker thread beside the windows, so no window waits for one.
@@ -56,10 +63,14 @@ bool Engine::round_begin(int running, std::string& e) {
             const double L = (double) g.n_layers;
             basalt::log::info("basalt batch", "per window: GPU-reach wait %.2f ms, host per layer %.2f ms (plan %.2f, activations %.2f, jobs %.2f, CPU run %.2f), stage %.2f; "
                               "per layer: %.2f CPU experts (%.2f entries), %.2f VRAM hits, %.2f over PCIe, %.2f on the peer GPU; staged copies %.1f GB/s measured",
-                              (n1.wait - bt_ds.wait) / w, (n1.pool - bt_ds.pool) / w, (n1.plan - bt_ds.plan) / w, (n1.actq - bt_ds.actq) / w,
-                              (n1.jobs - bt_ds.jobs) / w, (n1.run - bt_ds.run) / w, (n1.host - bt_ds.host) / w,
-                              (double) (n1.misses - bt_ds.misses) / (w * L), (double) (n1.entries - bt_ds.entries) / (w * L),
-                              (double) (n1.hits - bt_ds.hits) / (w * L), (double) (n1.pcie - bt_ds.pcie) / (w * L), (double) (n1.peer - bt_ds.peer) / (w * L), link_gbps_);
+                          (n1.wait - bt_ds.wait) / w, (n1.pool - bt_ds.pool) / w, (n1.plan - bt_ds.plan) / w, (n1.actq - bt_ds.actq) / w,
+                          (n1.jobs - bt_ds.jobs) / w, (n1.run - bt_ds.run) / w, (n1.host - bt_ds.host) / w,
+                          (double) (n1.misses - bt_ds.misses) / (w * L), (double) (n1.entries - bt_ds.entries) / (w * L),
+                          (double) (n1.hits - bt_ds.hits) / (w * L), (double) (n1.pcie - bt_ds.pcie) / (w * L), (double) (n1.peer - bt_ds.peer) / (w * L), link_gbps_);
+            // the decode pressure for the adaptive park: the CPU experts per layer-window over these windows, all
+            // slots together (the same figure the report line prints)
+            pressure_ = (double) (n1.misses - bt_ds.misses) / (w * L);
+            pressure_at_ = Clock::now();
             bt_ds = n1;
         }
         const std::string pr = ver.profile_report();   // --profile: the window's GPU stages

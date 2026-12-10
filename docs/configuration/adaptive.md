@@ -12,6 +12,15 @@ drafts' outcomes, never the clock, so greedy output is the same run to run for t
 different history, or a different `adapt-every`, places the experts differently and can change it. Requests running at the same time in several
 slots still depend on when each arrives.
 
+## The adaptive park
+
+An idle conversation keeps its KV in VRAM until the work beside it has run the park's grace, so its cells cost the expert cache less than
+moving it out and back. The grace shortens with the decode pressure: the CPU experts the slots' rows routed to per layer-window over the
+last windows (the same figure the `batch adapt` line prints, all slots together). Below 1.0 it stands at 15 s; above 2.0 the coldest idle
+conversation goes at once; between the two it ramps down. It re-arms below 1.0 or once the expert cache has grown back, and an adaptive
+park waits 30 s of busy time between two. A park moves experts, so like a round it depends on when requests arrived; the idle engine's
+own park keeps the 15 s constant, as a stale pressure must not park a fresh conversation.
+
 ## Settings
 
 | Setting | Default | Trade-off |

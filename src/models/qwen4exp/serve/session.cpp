@@ -505,6 +505,8 @@ uint64_t Session::kv_room_wanted(int64_t positions) { return e_.slot_room_wanted
 
 uint64_t Session::prompt_room_wanted(int64_t tokens) { return e_.read_room_wanted(tokens); }
 
+double Session::decode_pressure() const { return e_.decode_pressure(); }
+
 void Session::kv_room_take() { e_.room_take(); }
 
 int64_t Session::kv_ceiling() { return e_.kv_ceiling(); }

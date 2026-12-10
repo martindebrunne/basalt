@@ -5,6 +5,7 @@
 #include "batch_plan.hpp"
 #include "console_stats.hpp"
 #include "decode_gaps.hpp"
+#include "park_grace.hpp"
 #include "basalt/core/checkpoint_transfer.hpp"
 #include "basalt/core/conversation_cache.hpp"
 #include "basalt/core/conversation_prefault.hpp"
@@ -526,14 +527,19 @@ public:
     /// The decode expert cache hit rate line of a request's summary.
     static void log_expert_counts(int64_t hits, int64_t lookups, int64_t offloaded);
     // ---- idle conversations out of VRAM.  An idle conversation (a cached batch slot's, or the solo session's while
-    // no request works there) keeps its KV in VRAM until the work beside it has run kParkAfterBusy seconds: the
+    // no request works there) keeps its KV in VRAM until the work beside it has run the park's grace seconds: the
     // expert-cache slots its cells hold have then cost that work about what moving it out and back costs, both
-    // in proportion to its tokens.  From then on, the VRAM a session is short of comes from it before the expert
-    // cache's slots, and an idle engine moves it out to regrow the cache.  It goes to the RAM tier outside its
-    // budget when RAM admits it, else it stays only on the disk tier when that holds it, else in VRAM; its next
-    // turn reads it back like any parked conversation.  Before a prompt is refused for want of VRAM, any idle
-    // conversation goes.
-    static constexpr double kParkAfterBusy = 15.0;
+    // in proportion to its tokens.  The grace is kParkAfterBusy at a calm decode pressure and drops as the
+    // pressure starves the expert cache (park_grace.hpp, the adaptive park); the idle engine's own park (no
+    // request needing room) keeps the constant, as a stale pressure must not park a fresh conversation.  From
+    // then on, the VRAM a session is short of comes from it before the expert cache's slots, and an idle engine
+    // moves it out to regrow the cache.  It goes to the RAM tier outside its budget when RAM admits it, else it
+    // stays only on the disk tier when that holds it, else in VRAM; its next turn reads it back like any parked
+    // conversation.  Before a prompt is refused for want of VRAM, any idle conversation goes.
+    // the adaptive park's state: the busy clock of the last adaptive park, and the expert cache's slots when the
+    // adaptive grace last applied (-1: re-armed)
+    double last_adaptive_park_ = -1e18;
+    int64_t adapt_arm_slots_ = -1;
     /// the solo session's conversation while a request works in another slot (that request's, moved out of `live`)
     struct SoloBook {
         std::vector<int32_t> live;
