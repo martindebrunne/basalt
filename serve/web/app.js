@@ -9,7 +9,8 @@ const gib = n => num(n) ? (n / 1024 ** 3).toFixed(1) : "-";
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ESC[c]);
 const drawn = new WeakMap();
-const html = (el, h) => { if (drawn.get(el) !== h) { const top = el.scrollTop; el.innerHTML = h; drawn.set(el, h); el.scrollTop = top; } };   // skip unchanged redraws; a redraw keeps the reader's place
+const scrollableKids = root => [...root.querySelectorAll("*")].filter(d => { const o = getComputedStyle(d).overflowY; return o === "auto" || o === "scroll"; });
+const html = (el, h) => { if (drawn.get(el) !== h) { const top = el.scrollTop, kids = scrollableKids(el).map(d => d.scrollTop); el.innerHTML = h; drawn.set(el, h); el.scrollTop = top; scrollableKids(el).forEach((d, i) => { if (i < kids.length) d.scrollTop = kids[i]; }); } };   // skip unchanged redraws; a redraw keeps the reader's place, in the pane and its scrolling columns
 const text = (el, v) => { if (el.textContent !== v) el.textContent = v; };
 const HIST = 60;
 const kt = n => n >= 100000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);   // 41.2k, 262k
