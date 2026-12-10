@@ -13,4 +13,7 @@ __pycache__/
 /packs/
 /mtp/
 /.ccache/
+/.bench/
+/.tmp/
+/.playwright-mcp/
 .DS_Store
