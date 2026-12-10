@@ -259,15 +259,22 @@ bool ExpertCache::shrink(int64_t keep_bytes, std::string& err) {
         if (!vmm::unmap(base_ + seg_off_[(size_t) i], (uint64_t) seg_size_[(size_t) i], segs_[(size_t) i])) {
             err = "the driver refused to release an expert-cache segment";
             live_slots_ = slots_within(mapped_bytes());
+            repair_after_remap();
             return false;
         }
         segs_[(size_t) i] = 0;
         mapped_segs_ = i;
     }
     live_slots_ = slots_within(mapped_bytes());
+    repair_after_remap();
     // attribution: what latched since the last checkpoint belongs to the interval ending here
     cuda_checkpoint("the expert cache shrank");
     return true;
+}
+
+void ExpertCache::repair_after_remap() {
+    for (int32_t& r : residency_) if (r >= live_slots_) r = kNotResident;
+    if (next_free_ > live_slots_) next_free_ = live_slots_;
 }
 
 bool ExpertCache::grow(int64_t want_bytes, std::string& err) {
@@ -430,25 +437,29 @@ void ExpertCache::layer_slot_range(int64_t layer, int64_t& lo, int64_t& hi) cons
 
 int32_t ExpertCache::slot_of(int64_t layer, int64_t expert) const {
     if (layer < 0 || layer >= n_layers_ || expert < 0 || expert >= n_expert_) return kNotResident;
-    return residency_[(size_t) (layer * n_expert_ + expert)];
+    const int32_t s = residency_[(size_t) (layer * n_expert_ + expert)];
+    return s >= live_slots_ ? kNotResident : s;   // a shrink unmapped the slot: it is not resident
 }
 
 int32_t ExpertCache::admit(int64_t layer, int64_t expert) {
     if (layer < 0 || layer >= n_layers_ || expert < 0 || expert >= n_expert_) return kNotResident;
     const size_t at = (size_t) (layer * n_expert_ + expert);
-    if (residency_[at] != kNotResident) return residency_[at];
+    const int32_t cur = residency_[at];
+    if (cur >= 0 && cur < live_slots_) return cur;   // a live slot keeps its expert
+    residency_[at] = kNotResident;   // a shrink unmapped it (or it was never resident): claim a mapped slot
     // THE PER-LAYER PATH.  Same "no eviction" rule, but the ceiling is this layer's own range rather
     // than one counter shared by all layers, which would confine hits to the first few layers.
     if (per_layer_) {
         if (layer_next_.empty()) return kNotResident;
         int64_t lo = 0, hi = 0;
         layer_slot_range(layer, lo, hi);
+        if (hi > live_slots_) hi = live_slots_;   // the unmapped tail is not claimable
         if ((int64_t) layer_next_[(size_t) layer] >= hi) return kNotResident;   // this layer's quota is full
         residency_[at] = layer_next_[(size_t) layer]++;
         ++admitted_;
         return residency_[at];
     }
-    if (next_free_ >= slots_) return kNotResident;   // full: no eviction, deliberately - see the header
+    if (next_free_ >= live_slots_) return kNotResident;   // full: no eviction, deliberately - see the header
     residency_[at] = (int32_t) next_free_;
     return (int32_t) next_free_++;
 }

@@ -115,6 +115,25 @@ int main() {
         if (!c.grow(c.full_bytes(), err) || c.slots() != kSlots || c.device_slot(0) != first) return fail("tail grow", err);
         if (!check(c, keep / kBlob, kBlob)) return fail("tail head after grow");
     }
+    // the residency repair: a shrink sweeps the experts whose slot it unmapped; the kept ones stay, the cache is
+    // full at the live count, and a grow lets an evicted expert re-admit inside the mapped slots
+    {
+        basalt::core::ExpertCache c;
+        c.set_segment_bytes(kSeg);
+        std::string err;
+        if (!c.open(kSlots, 4, 64, kBlob, err)) return fail("residency open", err);
+        for (int64_t e = 0; e < 40; ++e)
+            if (c.admit(0, e) != (int32_t) e) return fail("admit sequence");
+        if (c.slot_of(0, 39) != 39) return fail("resident before the shrink");
+        if (!c.shrink(32ll << 20, err)) return fail("residency shrink", err);
+        if (c.slots() != 32) return fail("residency shrunk sizes");
+        if (c.slot_of(0, 39) != kNotResident) return fail("the sweep cleared the unmapped slot");
+        if (c.slot_of(0, 10) != 10) return fail("the sweep kept the mapped slot");
+        if (c.admit(0, 40) != kNotResident) return fail("full at the live count");
+        if (!c.grow(64ll << 20, err) || c.slots() != 64) return fail("residency grow", err);
+        if (c.admit(0, 39) != 32) return fail("re-admitted inside the live slots");
+        c.close();
+    }
     // the default (no segment size): one allocation, shrink refused
     basalt::core::ExpertCache d;
     std::string err;

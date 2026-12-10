@@ -142,7 +142,8 @@ public:
     /// one cudaMalloc, so `shrink` can give the tail's VRAM back to the driver - for another program - and `grow` can
     /// take it again, while every slot keeps its address (the captured graphs, the verify plan's pointers and the
     /// prompt path's loan all hold addresses into it).  0 (the default): one cudaMalloc.  The slots past `slots()`
-    /// after a shrink must hold no resident expert and no loan: the CALLER evicts them first (they become CPU misses).
+    /// after a shrink must hold no resident expert and no loan: the cache sweeps its own residency table on a shrink
+    /// (`repair_after_remap`), and the CALLER evicts its own `host_res`/loans beside it (they become CPU misses).
     void set_segment_bytes(int64_t seg_bytes) { seg_req_ = seg_bytes > 0 ? seg_bytes : 0; }
     /// **THE ELASTIC TAIL.**  With `tail_bytes` set before `open`/`open_sized` (and no segment size), the arena is
     /// segmented too: large segments up to the last `tail_bytes`, then segments of the driver's granularity, so the
@@ -155,8 +156,8 @@ public:
     /// Bytes of the arena backed by VRAM now (a whole number of segments; the arena when not segmented).
     int64_t mapped_bytes() const;
     /// Unmaps every segment past the first `keep_bytes` (rounded UP to a segment boundary): `slots()` becomes the
-    /// slots wholly inside what stays.  Waits for the device first.  False with `err` when not segmented or a driver
-    /// call failed.
+    /// slots wholly inside what stays, and the cache's residency table is swept so no slot past them is handed out.
+    /// Waits for the device first.  False with `err` when not segmented or a driver call failed.
     bool shrink(int64_t keep_bytes, std::string& err);
     /// `slots()` after `shrink(keep_bytes)`, without shrinking.
     int64_t slots_after_shrink(int64_t keep_bytes) const;
@@ -243,6 +244,10 @@ private:
     int64_t slot_end(int64_t n) const { return off_.empty() ? n * blob_ : (int64_t) off_[(size_t) n]; }
     bool open_segmented(uint64_t want, std::string& err);
     void release_segmented();
+    /// A shrink unmapped the tail: the slots past `live_slots_` hold no resident expert.  Sweep the cache's own
+    /// residency table so `slot_of`/`admit` stop handing out an unmapped slot, and pull the admission cursor back
+    /// inside the mapped slots.  The caller repairs its own `host_res`/`sd.evicted` beside this.
+    void repair_after_remap();
     uint8_t* base_ = nullptr;
     int64_t live_slots_ = 0;   // slots() - all of them unless shrunk
     int64_t seg_req_ = 0;   // the segment size asked for (0: one cudaMalloc)
