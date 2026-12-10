@@ -14,4 +14,7 @@ __pycache__/
 /mtp/
 /.ccache/
 /data/profiles/qwen4exp-dq6k.prof
+/.bench/
+/.tmp/
+/.playwright-mcp/
 .DS_Store
