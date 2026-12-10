@@ -1564,6 +1564,15 @@ class ProcessEngine:
         meet, epoch = [], []          # per slot: the tokens of the prompt it covers, and the slot's epoch when it said so
         handle = held["handle"]
 
+        def rehold() -> None:               # the engine holds a bounded number of prompts and newer requests' may
+                                            # have pushed this one out while it waited: hold it again
+            nonlocal handle
+            if held["gen"] != self.gen:
+                return
+            self._send(f"PFREE {handle}")
+            handle, _ = self._hold_prompt(ids, embeddings)
+            held["handle"] = handle
+
         def attach(match: bool = True) -> None:       # the control lines are held: the prompt on this engine, and what its slots cover of it
             nonlocal handle, meet, epoch
             if held["gen"] != self.gen:             # the engine restarted while this request waited: hold it again
@@ -1572,7 +1581,13 @@ class ProcessEngine:
                 meet, epoch = [], []
             if match and (not meet or epoch != self.slot_epoch):
                 snap = list(self.slot_epoch)
-                meet = self._meet(handle, self.gen)
+                try:
+                    meet = self._meet(handle, self.gen)
+                except ValueError as e:             # the cap pushed the held prompt out while it waited:
+                    if "held prompt is gone" not in str(e):
+                        raise
+                    rehold()                        # hold it again and re-meet the slots once
+                    meet = self._meet(handle, self.gen)
                 epoch = snap
 
         def gen_keys() -> str:      # a run that continues after tokens were generated tells the grammar where the prompt ends
@@ -1638,36 +1653,43 @@ class ProcessEngine:
                             f"SGEN {solo_slot} {left}{gen_keys()}"
                     else:
                         head = f"GENI {left}{gen_keys()} {embeddings}" if embeddings else f"GEN {left}{gen_keys()}"
-                    self._send(f"{head} {ref()}")
-                    run0, run_size, yield_sent = len(out), size(), False
-                    if solo_slot is not None:
-                        self._hold(solo_slot, 0)                # the run overwrites what the slot held
-                    phase = "solo"
-                    self._ctl_mode, self._ctl_result, self._yielded = "solo", None, None
-                    self._ctl_erred = False
-                    def others():       # a request waiting moves this one into a slot, if one can ever hold it
-                        with self.slot_cv:
-                            return self.waiting > 0
-                    for x in self._control(cancel, pending.append, stop_when=others, stop_soon=stop_soon,
-                                           prompt_len=size()):
-                        while pending:
-                            t = pending.pop(0)
-                            out.append(t)
-                            yield t
-                        if x is None:                       # heartbeat
-                            if (not yield_sent and not out and can_yield() and yields < self.YIELDS_MAX and
-                                    self._shorter_waiting(size(), 2 if solo_slot is None else 1)):
-                                if solo_slot is None:
-                                    with self.slot_cv:      # slot the partial read will wait in
-                                        reserved = self.pick_slot(meets(), size(), session, pin_session)
-                                        if reserved is not None:
-                                            self.slot_busy[reserved] = True
-                                            self.claim_slot(reserved, session)
-                                            reserved_gen = self.gen
-                                if reserved is not None:    # (a solo run in a slot parks its read in that slot)
-                                    self._send(f"BYIELD {reserved}")
-                                    yield_sent = True
-                            yield None
+                    for attempt in range(2):                # the cap may have pushed the held prompt out
+                        self._send(f"{head} {ref()}")       # while this request waited: hold it and ask again
+                        run0, run_size, yield_sent = len(out), size(), False
+                        if solo_slot is not None:
+                            self._hold(solo_slot, 0)        # the run overwrites what the slot held
+                        phase = "solo"
+                        self._ctl_mode, self._ctl_result, self._yielded = "solo", None, None
+                        self._ctl_erred = False
+                        def others():   # a request waiting moves this one into a slot, if one can ever hold it
+                            with self.slot_cv:
+                                return self.waiting > 0
+                        try:
+                            for x in self._control(cancel, pending.append, stop_when=others, stop_soon=stop_soon,
+                                                   prompt_len=size()):
+                                while pending:
+                                    t = pending.pop(0)
+                                    out.append(t)
+                                    yield t
+                                if x is None:               # heartbeat
+                                    if (not yield_sent and not out and can_yield() and yields < self.YIELDS_MAX and
+                                            self._shorter_waiting(size(), 2 if solo_slot is None else 1)):
+                                        if solo_slot is None:
+                                            with self.slot_cv:      # slot the partial read will wait in
+                                                reserved = self.pick_slot(meets(), size(), session, pin_session)
+                                                if reserved is not None:
+                                                    self.slot_busy[reserved] = True
+                                                    self.claim_slot(reserved, session)
+                                                    reserved_gen = self.gen
+                                        if reserved is not None:    # (a solo run in a slot parks its read in that slot)
+                                            self._send(f"BYIELD {reserved}")
+                                            yield_sent = True
+                                    yield None
+                            break
+                        except ValueError as e:             # the engine refused the ask: its held prompt gone?
+                            if "held prompt is gone" not in str(e) or attempt:
+                                raise                        # not the held prompt, or gone twice: it fails
+                            rehold()
                     phase = "none"                          # DONE was read
                     self._note_first_reused(first, last0)
                     while pending:
@@ -1787,27 +1809,34 @@ class ProcessEngine:
                             more = " more=1" if self.waiting > 0 else ""   # before its next round (BGEN more=1)
                         head = (f"BGENI {slot} {left}{gen_keys()}{more} {embeddings}" if embeddings
                                 else f"BGEN {slot} {left}{gen_keys()}{more}")
-                        self._send(f"{head} {ref()}")
-                        self._hold(slot, 0)                     # admission overwrites the slot
-                        phase = "admit"
-                        self._ctl_mode, self._ctl_result, self._yielded = "batch", None, None
-                        self._ctl_erred = False
-                        asked = False
+                        for attempt in range(2):                # the cap pushes held prompts out oldest-first: if
+                            self._send(f"{head} {ref()}")       # this one went while the request waited, hold it
+                            self._hold(slot, 0)                 # again and ask once more
+                            phase = "admit"
+                            self._ctl_mode, self._ctl_result, self._yielded = "batch", None, None
+                            self._ctl_erred = False
+                            asked = False
 
-                        def ask_yield():    # a shorter request waits: the read gives way at its next chunk boundary
-                            nonlocal asked
-                            if (not asked and can_yield() and yields < self.YIELDS_MAX and
-                                    self._shorter_waiting(size())):
-                                self._send(f"BYIELD {slot}")
-                                asked = True
-                        for x in self._control(cancel, pending.append, idle=ask_yield, prompt_len=size()):
-                            while pending:
-                                t = pending.pop(0)
-                                out.append(t)
-                                yield t
-                            if x is None:
-                                ask_yield()
-                                yield None
+                            def ask_yield():    # a shorter request waits: the read gives way at its next chunk boundary
+                                nonlocal asked
+                                if (not asked and can_yield() and yields < self.YIELDS_MAX and
+                                        self._shorter_waiting(size())):
+                                    self._send(f"BYIELD {slot}")
+                                    asked = True
+                            try:
+                                for x in self._control(cancel, pending.append, idle=ask_yield, prompt_len=size()):
+                                    while pending:
+                                        t = pending.pop(0)
+                                        out.append(t)
+                                        yield t
+                                    if x is None:
+                                        ask_yield()
+                                        yield None
+                                break
+                            except ValueError as e:             # the engine refused the ask: its held prompt gone?
+                                if "held prompt is gone" not in str(e) or attempt:
+                                    raise                        # not the held prompt, or gone twice: it fails
+                                rehold()
                         if self._ctl_result and self._ctl_result[0] == "wait":
                             # no KV room for it now: the slot goes back and the request asks again once a slot ends
                             phase = "none"
@@ -1830,12 +1859,7 @@ class ProcessEngine:
                                     yield None
                             if cancel.is_set():
                                 return
-                            if held["gen"] == self.gen:
-                                # the engine holds a bounded number of prompts and newer requests' may have pushed this
-                                # one out while it waited: it is held again before the request asks again
-                                self._send(f"PFREE {handle}")
-                                handle, _ = self._hold_prompt(ids, embeddings)
-                                held["handle"] = handle
+                            rehold()
                             continue
                         self._note_first_reused(first, last0)
                         cont = bool(self._ctl_result and self._ctl_result[1])

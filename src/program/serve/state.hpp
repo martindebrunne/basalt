@@ -372,8 +372,11 @@ public:
     };
     std::map<uint64_t, HeldPrompt> prompts{};
     /// Prompts held at once at most: past it the oldest goes (a request that never freed its prompt). Every slot's request
-    /// holds one and may hold its continuation's beside it, and queued requests hold theirs.
-    size_t prompts_cap() const { return 64 + 4 * bs.size(); }
+    /// holds one and may hold its continuation's beside it, and queued requests hold theirs — so the cap covers the whole
+    /// file, not the batch: in batch mode there is no fifo, and a deep queue holds a prompt per waiting request. The ids
+    /// are the host's RAM, not the card's; past the cap the oldest goes and its request re-holds when it asks or
+    /// attaches again.
+    size_t prompts_cap() const { return 512 + 4 * bs.size(); }
     /// The tokens an idle slot's conversation holds for its next turn; null when it holds none (or is decoding).
     const std::vector<int32_t>* idle_ids(int b) const;
     struct SlotMeet {
