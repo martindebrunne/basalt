@@ -2,8 +2,10 @@ name: windows-x64
 
 # The fork's own build: one windows-x64 archive from a branch, with the Ampere peer kernels on (-DPEER_AMPERE=ON),
 # for testing on a machine whose second card is older than Blackwell. Not a release: no tag, no Discord; the
-# artifact stays in Actions for seven days. The cpu tests, the server tests and the web UI test run here too, so
-# an artifact is never published untested.
+# artifact stays in Actions for seven days. The cpu tests run where the build is (windows-2022); the server and
+# web tests run on ubuntu, where the upstream ci.yml runs them too (the serve tests spawn their fake engines with
+# a shebang, which Windows cannot exec). Both jobs gate the run: a red test job means the branch is not ready
+# even while the artifact is already there to download.
 on:
   workflow_dispatch:
   push:
@@ -20,6 +22,32 @@ env:
   CUDA_VERSION: "13.0.2"
 
 jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-test.txt
+
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.txt -r requirements-test.txt pytest pytest-xdist
+
+      - name: Server tests
+        run: python -m pytest serve/tests -n auto --dist worksteal -q
+
+      - name: Web UI tests
+        run: node serve/tests/test_web_logs.cjs
+
   build:
     runs-on: windows-2022
     timeout-minutes: 360
@@ -64,12 +92,6 @@ jobs:
           mkdir -p build/tmp
           export TEMP="$PWD/build/tmp" TMP="$PWD/build/tmp" TMPDIR="$PWD/build/tmp"
           ctest --test-dir build -L cpu -LE avx512 -j 4 --output-on-failure --timeout 300
-
-      - name: Server tests
-        run: python -m pytest serve/tests -n auto --dist worksteal -q
-
-      - name: Web UI tests
-        run: node serve/tests/test_web_logs.cjs
 
       - name: Package
         run: python tools/package_release.py --tag "$(git describe --tags --always)" --platform windows-x64 --out dist
