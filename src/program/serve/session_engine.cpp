@@ -1193,6 +1193,43 @@ public:
         }
         return r;
     }
+    /// The decode pressure of the model behind the slots (0 for a model that does not measure it): what the
+    /// adaptive park reads (park_grace.hpp).
+    double pressure() const { return sessions_.empty() ? 0.0 : sessions_[0]->decode_pressure(); }
+    /// The expert cache's slots on the main card now (-1: the model does not say) - the "cache grew back" signal.
+    int64_t cache_slots_now() const {
+        if (sessions_.empty()) return -1;
+        const auto cards = sessions_[0]->experts_by_card();
+        return cards.empty() ? -1 : cards[0].slots;
+    }
+    /// The park's grace now: park_grace of the decode pressure, held at the constant within kAdaptiveParkMinS of
+    /// busy time of the last adaptive park, and re-armed once the expert cache has grown back since the grace
+    /// last applied (the contention ended).
+    double adaptive_grace(double now) {
+        const double g = park_grace(pressure());
+        if (g >= kParkAfterBusy) { adapt_arm_slots_ = -1; return g; }
+        const int64_t slots = cache_slots_now();
+        if (slots >= 0) {
+            if (adapt_arm_slots_ >= 0 && slots > adapt_arm_slots_) { adapt_arm_slots_ = -1; return kParkAfterBusy; }
+            if (adapt_arm_slots_ < 0) adapt_arm_slots_ = slots;
+        }
+        if (now - last_adaptive_park_ < kAdaptiveParkMinS) return kParkAfterBusy;
+        return g;
+    }
+    /// Under a starving pressure with no idle conversation to park, the occupied slot with the least conversation
+    /// gives its cells back (swap_out: its cells and running state to RAM, resumed once the pool backs it) so the
+    /// experts take the room.  True when a slot gave its cells back.
+    bool cede_occupied(int exclude) {
+        int best = -1;
+        for (int o = 0; o < (int) bs.size(); ++o) {
+            const BSlot& sl = bs[(size_t) o];
+            if (o == exclude || !sl.active || sl.swapped || sl.partial || o == park_keep) continue;
+            if (best < 0 || sl.ids.size() < bs[(size_t) best].ids.size()) best = o;
+        }
+        if (best < 0) return false;
+        basalt::log::info("basalt serve", "KV pool: the experts starve beside the KV; slot %d gives its cells back", best);
+        return swap_out(best);
+    }
     /// Before slot `b` backs `positions` positions: while the model's experts want room back (kv_room_wanted), idle
     /// conversations other than b's leave VRAM, the longest idle first, so that cached KV never holds the card that the
     /// experts give up to running conversations - each to RAM or the disk tier: one neither keeps stays (pool_park's
@@ -1200,15 +1237,16 @@ public:
     /// True when one left: the experts then take the room the back leaves. `failed`: a window beside a write failed
     /// (pool_park), and no other conversation leaves.
     bool pool_yield(int b, int64_t positions, bool solo, bool& failed) {
-        // An idle conversation keeps its KV until the work beside it has run kParkAfterBusy seconds (state.hpp): until then
-        // the cells a back needs come from the expert cache, a few slots against moving the conversation out and back at its
-        // next turn (both stall the running slot, and each move halves the expert cache for a moment). Past that time it goes
-        // before the expert cache, as the design says; one no tier keeps stays (pool_park's yield).
+        // An idle conversation keeps its KV until the work beside it has run the park's grace (park_grace.hpp):
+        // until then the cells a back needs come from the expert cache, a few slots against moving the conversation
+        // out and back at its next turn (both stall the running slot, and each move halves the expert cache for a
+        // moment). Past the grace it goes before the expert cache, as the design says; one no tier keeps stays
+        // (pool_park's yield). The grace drops as the decode pressure starves the cache (the adaptive park).
         const double now = busy_now();
+        const double grace = adaptive_grace(now);
         std::vector<std::pair<double, int>> idle;
         for (const auto& it : pool_idle(b, solo))
-            if (now - it.first >= kParkAfterBusy) idle.push_back(it);
-        if (idle.empty()) return false;
+            if (now - it.first >= grace) idle.push_back(it);
         basalt::model::ModelSession& s = *sessions_[(size_t) b];
         int parked = 0;
         for (const auto& it : idle) {
@@ -1219,10 +1257,19 @@ public:
             failed = beside_failed;
             if (failed) break;
         }
-        if (parked > 0)
+        if (parked > 0) {
+            if (grace < kParkAfterBusy) last_adaptive_park_ = now;
             basalt::log::info("basalt serve", "KV pool: %d idle conversations left VRAM for the experts (%s)", parked,
                               s.kv_pool_line().c_str());
-        return parked > 0;
+            return true;
+        }
+        // no idle conversation gave its room: at a starving pressure the occupied slot with the least conversation
+        // gives its cells back (cede_occupied), so the experts take them
+        if (!failed && s.kv_room_wanted(positions) > 0 && grace <= 0.0 && cede_occupied(b)) {
+            last_adaptive_park_ = now;
+            return true;
+        }
+        return false;
     }
     /// Before slot `b` reads `tokens` prompt tokens: while the read lacks room for buffers of its own (prompt_room_wanted),
     /// idle conversations other than b's leave VRAM, the longest idle first - a read without that room borrows the
@@ -1232,22 +1279,26 @@ public:
     bool pool_yield_read(int b, int64_t tokens) {
         basalt::model::ModelSession& s = *sessions_[(size_t) b];
         if (s.prompt_room_wanted(tokens) == 0) return true;
+        const double now = busy_now();
+        const double grace = adaptive_grace(now);
         int parked = 0;
         bool ok = true;
         for (const auto& it : pool_idle(b, b != 0)) {
-            // the same grace as pool_yield: a conversation idle for less than kParkAfterBusy keeps its KV, and the read borrows the
-            // experts' slots for its buffers as it does with no idle conversation beside it (a request's first read is a few tokens:
-            // evicting for it cost the other session a restore at every turn)
-            if (park_refused(it.second) || busy_now() - it.first < kParkAfterBusy) continue;
+            // the same grace as pool_yield: a conversation idle for less than the grace keeps its KV, and the read
+            // borrows the experts' slots for its buffers as it does with no idle conversation beside it (a request's
+            // first read is a few tokens: evicting for it cost the other session a restore at every turn)
+            if (park_refused(it.second) || now - it.first < grace) continue;
             bool beside_failed = false;
             const bool left = pool_park(it.second, true, &beside_failed);
             ok = !beside_failed;
             if (left) ++parked;
             if (!ok || (left && s.prompt_room_wanted(tokens) == 0)) break;
         }
-        if (parked > 0)
+        if (parked > 0) {
+            if (grace < kParkAfterBusy) last_adaptive_park_ = now;
             basalt::log::info("basalt serve", "KV pool: %d idle conversations left VRAM for a read of %lld tokens (%s)", parked,
                               (long long) tokens, s.kv_pool_line().c_str());
+        }
         return ok;
     }
     /// The active slots that sat out the last round for want of room (none: a new batch request is admitted).
