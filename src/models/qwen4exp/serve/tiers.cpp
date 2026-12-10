@@ -49,9 +49,9 @@ void seed_usage_from_prompt(std::vector<float>& usage, const std::vector<uint32_
 // evicted expert's slot is copied into a free place, which becomes its home once the copies have landed.  A swap with
 // no free place waits for a later round.  `released` gets the (layer, in) pairs whose places are free once the incoming
 // experts are resident on the GPU.
-template <class Swap, class CopyBack, class Wait>
+template <class Swap, class CopyBack, class Wait, class Gone>
 bool resident_spare_swaps(basalt::core::FileExpertSource& src, const std::vector<int32_t>& host_res, int64_t n_expert,
-                          std::vector<Swap>& swaps, CopyBack&& copy_back, Wait&& wait,
+                          std::vector<Swap>& swaps, CopyBack&& copy_back, Wait&& wait, Gone&& gone,
                           std::vector<std::pair<int32_t, int32_t>>& released) {
     if (!src.complement_ready() || swaps.empty()) return true;
     const size_t rel0 = released.size();
@@ -63,6 +63,11 @@ bool resident_spare_swaps(basalt::core::FileExpertSource& src, const std::vector
         if (!src.has_resident(s.layer, s.in) || src.has_resident(s.layer, s.out)) { kept.push_back(s); continue; }
         const int32_t slot = host_res[(size_t) s.layer * (size_t) n_expert + (size_t) s.out];
         if (slot < 0) continue;
+        if (gone(s.layer, slot)) {   // the cache shrank under this plan: the victim's slot is gone, it stays on the CPU
+            basalt::log::warn("basalt serve", "an adaptive spare's cache slot is gone (layer %d, slot %d)",
+                              (int) s.layer, (int) slot);
+            continue;
+        }
         uint64_t off = 0;
         uint8_t* dst = src.spare_take(s.layer, off);
         if (dst == nullptr) continue;
@@ -212,13 +217,19 @@ bool QfnEngine::adapt() {
     rank_swaps(rank_input(), false, cap, cap, 0, ranked_swaps_);
     auto& swaps = ranked_swaps_;
     std::vector<int> staged_on;   // the devices whose adapt streams hold copies back (-1: CUDA0)
+    const auto dev_slot = [&](int32_t layer, int32_t slot) -> uint8_t* {   // nullptr once the cache shrank under a plan
+        const int stn = multi_gpu ? stage_of(layer) : 0;
+        GpuStage* gs = stn > 0 ? stages[(size_t) stn - 1].get() : nullptr;
+        return gs ? gs->cache.device_slot(slot) : xcache.device_slot(slot);
+    };
+    const auto gone = [&](int32_t layer, int32_t slot) -> bool { return dev_slot(layer, slot) == nullptr; };
     const auto copy_back = [&](int32_t layer, int32_t slot, uint8_t* dst) -> bool {
         const int stn = multi_gpu ? stage_of(layer) : 0;
         GpuStage* gs = stn > 0 ? stages[(size_t) stn - 1].get() : nullptr;
         const basalt::core::OnDevice on(gs ? gs->dev : -1);
         staged_on.push_back(gs ? gs->dev : -1);
         const size_t bytes = (size_t) basalt::kernels::cpu::expert_layout().blob_bytes(layer);
-        if (cudaMemcpyAsync(dst, gs ? gs->cache.device_slot(slot) : xcache.device_slot(slot), bytes,
+        if (cudaMemcpyAsync(dst, dev_slot(layer, slot), bytes,
                             cudaMemcpyDeviceToHost, gs ? gs->adapt_stream : adapt_stream) != cudaSuccess) return false;
         if (timing) adapt_out_bytes.fetch_add(bytes, std::memory_order_relaxed);
         return true;
@@ -234,7 +245,7 @@ bool QfnEngine::adapt() {
             ok = cudaStreamSynchronize(adapt_stream) == cudaSuccess && ok;
         return ok;
     };
-    if (!resident_spare_swaps(src, host_res, g.n_expert, swaps, copy_back, wait_copies, pending_spare)) return false;
+    if (!resident_spare_swaps(src, host_res, g.n_expert, swaps, copy_back, wait_copies, gone, pending_spare)) return false;
     bool main_live = false;
     for (const Swap& s : swaps) {
         const size_t in = (size_t) s.layer * g.n_expert + s.in, out = (size_t) s.layer * g.n_expert + s.out;
@@ -244,8 +255,14 @@ bool QfnEngine::adapt() {
         GpuStage* gs = stn > 0 ? stages[(size_t) stn - 1].get() : nullptr;
         const basalt::core::OnDevice on(gs ? gs->dev : -1);
         const size_t bytes = (size_t) basalt::kernels::cpu::expert_layout().blob_bytes(s.layer);
+        uint8_t* dst = dev_slot(s.layer, s.out);   // the copy's destination: mutable, nullptr once the cache shrank
+        if (slot >= 0 && b != nullptr && dst == nullptr) {   // the cache shrank under this plan: it stays on the CPU
+            basalt::log::warn("basalt serve", "an adaptive swap's cache slot is gone (layer %d, expert %d, slot %d)",
+                              (int) s.layer, (int) s.out, (int) slot);
+            continue;
+        }
         if (slot < 0 || b == nullptr ||
-            cudaMemcpyAsync(gs ? gs->cache.device_slot(slot) : xcache.device_slot(slot), b, bytes,
+            cudaMemcpyAsync(dst, b, bytes,
                             cudaMemcpyHostToDevice, gs ? gs->adapt_stream : adapt_stream) != cudaSuccess) {
             basalt::log::error("basalt serve", "adaptive swap copy failed (layer %d, slot %d): %s",
                          (int) s.layer, (int) slot, cudaGetErrorString(cudaGetLastError()));
