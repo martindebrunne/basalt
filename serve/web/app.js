@@ -990,8 +990,11 @@ $("#log-download").onclick = async () => {
 };
 function clearLog(note) {
   logCount = 0; warnCount = 0; errCount = 0; filterLabels();
-  const d = document.createElement("div"); d.className = "empty"; d.textContent = note; logEl.replaceChildren(d);
-  if (logFilter !== "all") applyFilter();   // after the replace: the note belongs to the emptied list
+  if (logFilter === "all") {
+    const d = document.createElement("div"); d.className = "empty"; d.textContent = note; logEl.replaceChildren(d);
+  } else {
+    logEl.replaceChildren(); applyFilter();   // one note, the filter's, not two
+  }
   text($("#ticker-t"), "");
   $("#ticker").dataset.lvl = "";
 }

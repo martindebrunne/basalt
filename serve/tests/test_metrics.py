@@ -384,6 +384,8 @@ class Http(unittest.TestCase):
         self.assertEqual(self.call("/api/logs?after=x")[1]["last"], 6)                  # a bad id: the newest lines
 
     def test_logs_export_is_the_whole_ring_as_text(self):
+        with urllib.request.urlopen(self.base + "/api/logs/export", timeout=3) as r:
+            self.assertEqual(r.read(), b"")   # an empty ring exports as an empty file
         self.svc.logs.add("srv", "first")
         self.svc.logs.add("eng", "basalt: error: CUDA boom")
         with urllib.request.urlopen(self.base + "/api/logs/export", timeout=3) as r:
