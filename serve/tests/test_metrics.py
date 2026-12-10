@@ -76,7 +76,7 @@ class Http(unittest.TestCase):
         code, m = self.call("/metrics")
         self.assertEqual(code, 200)
         self.assertEqual(set(m), {"engine", "live", "requests", "best", "totals", "conversation", "experts_map", "hardware", "hardware_static",
-                                 "history", "gaps", "models", "swap"})
+                                 "history", "gaps", "models", "swap", "timing", "conc_stats"})
         self.assertEqual(m["best"], {})
         self.assertEqual((m["engine"]["model"], m["engine"]["max_context"]), (self.svc.model, 16384))
         self.assertEqual((m["engine"]["version"], m["engine"]["kv"], m["engine"]["expert_slots"]), ("1.2.3", "fp8", 100))
@@ -90,6 +90,10 @@ class Http(unittest.TestCase):
         self.assertIsInstance(m["hardware"]["gpus"], list)
         self.assertEqual(set(m["hardware_static"]), {"gpus", "cpu_name", "cores", "threads", "driver", "cuda"})
         self.assertEqual(set(m["history"]), {"tok_s", "prefill_tok_s_mean", "slot_tok_s", "gpus"})
+        self.assertEqual(set(m["timing"]), {"process_started", "engine_ready", "counters_since"})
+        self.assertIsInstance(m["timing"]["process_started"], int)
+        self.assertIsInstance(m["timing"]["counters_since"], int)
+        self.assertEqual(m["conc_stats"], {})
 
     def test_the_expert_total_is_reported_with_or_without_spill(self):
         self.engine.info = {"expert_slots": 24576, "spill_experts": 0, "spill_total": 24576, "spill_bytes": 0}
@@ -316,6 +320,9 @@ class Http(unittest.TestCase):
             self.assertEqual(r.headers["X-Accel-Buffering"], "no")
             first = self.log_event(r)
             self.assertEqual([x["msg"] for x in first["lines"]], ["first"])
+            ring = first["ring"]                                       # the ring's own span travels with the stream
+            self.assertEqual((ring["count"], ring["capacity"], ring["dropped"]), (1, self.svc.logs.lines.maxlen, 0))
+            self.assertEqual(ring["first_t"], ring["last_t"])
             self.svc.logs.add("eng", "basalt: warning: live")
             self.assertEqual([x["id"] for x in self.log_event(r)["lines"]], [2])
         with urllib.request.urlopen(self.base + "/api/logs/stream?after=1", timeout=3) as r:

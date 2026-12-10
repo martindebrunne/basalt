@@ -63,7 +63,7 @@ outstanding requests when it has no affinity. A session ID keeps the conversatio
 Without a session ID, the server prefers the replica with the longest recently seen prompt prefix. Both preferences
 yield when the preferred replica has at least two more outstanding requests than the least busy replica. Each response
 is generated on one GPU, so higher throughput comes from concurrent requests. `/metrics` reports the aggregate generation rate and each replica's
-GPU and state. When the router switches to another configured model, it waits for requests on every replica to finish.
+GPU and state; the throughput-by-concurrency figures come from every replica's live sampling, and start over when the engine restarts. When the router switches to another configured model, it waits for requests on every replica to finish.
 
 ## Shares
 

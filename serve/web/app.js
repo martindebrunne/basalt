@@ -118,7 +118,9 @@ function setState(s, label) { $("#state").dataset.s = s; text($("#state"), label
 /* ---- session figures ---- */
 const big = n => !num(n) ? "-" : n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : kt(n);
 const dur = ms => !num(ms) || ms <= 0 ? "-" : ms < 60000 ? `${Math.round(ms / 1000)} s` : ms < 3600000 ? `${Math.round(ms / 60000)} min` : `${(ms / 3600000).toFixed(1)} h`;
-const uptime = () => M && M.totals && num(M.totals.since) ? dur(Date.now() - M.totals.since * 1000) : "-";
+const uptime = () => M && M.timing && num(M.timing.process_started) ? dur(Date.now() - M.timing.process_started * 1000)
+  : M && M.totals && num(M.totals.since) ? dur(Date.now() - M.totals.since * 1000) : "-";
+const sinceAbs = ts => num(ts) ? new Date(ts * 1000).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "-";
 // the state word, annotated by the phase: exactly one running request (with several, one request's phase would stand for all)
 function stateWord(live, name) {
   const p = live.phase;
@@ -320,8 +322,8 @@ function drawWeights(eng) {
   drawSplit(tiers, `Each cell is 1/${SPLIT_CELLS} of the weights' bytes, coloured by where they sit.`);
 }
 
-/* ---- tabs: Requests | Slots | Hardware | Logs (keys 1-4 and L; #tab=req|slots|hw|logs opens one) ---- */
-const TABS = ["req", "slots", "hw", "logs"];
+/* ---- tabs: Requests | Performance | Slots | Hardware | Logs (keys 1-5 and L; #tab=req|perf|slots|hw|logs opens one) ---- */
+const TABS = ["req", "perf", "slots", "hw", "logs"];
 const fromHash = (/tab=(\w+)/.exec(location.hash) || [])[1];
 let tab = (t => TABS.includes(t) ? t : "req")(fromHash || storeGet("basalt.tab3"));
 function setTab(t) {
@@ -333,7 +335,7 @@ $("#tabs").addEventListener("click", e => { const b = e.target.closest("button[d
 document.addEventListener("keydown", e => {
   if (e.target.closest("input, textarea, .ms") || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
-  if (k >= "1" && k <= "4") setTab(TABS[+k - 1]);
+  if (k >= "1" && k <= "5") setTab(TABS[+k - 1]);
   else if (k === "l") setTab("logs");
 });
 $("#ticker").addEventListener("click", () => setTab("logs"));
@@ -341,6 +343,7 @@ function drawTabs(live, reqs, slots, total, G) {
   const n = live.queued || 0, active = slots.filter(s => s.is_processing).length;
   // while a slot runs, busy over all; otherwise the slot count, in grey
   const T = [["req", "Requests", n ? `${n} queued` : reqs.length ? String(reqs.length) : "", n ? "hot" : ""],
+    ["perf", "Performance", "", ""],
     ["slots", "Slots", active ? (total > 1 ? `${active} of ${total}` : "1 active") : total > 1 ? "" : "1 slot", active ? "hot" : ""],
     ["hw", "Hardware", G.length ? `${G.length} GPU${G.length === 1 ? "" : "s"}` : "", ""],
     ["logs", "Logs", warnCount ? `${warnCount} warn` : logCount ? fmt(logCount) : "", warnCount ? "warn" : ""]];
@@ -506,7 +509,8 @@ function drawSlots(all, allSeries, reqs, total) {
   html($("#p-slots"), `<div class="scards n${n}">${slots.map(s => slotCard(s, series[s.id], reqs, max, size, want)).join("")}</div>`);
 }
 
-/* ---- Requests: queue and history | tokens per request | last and best, cache | totals ---- */
+/* ---- Requests: the queue and the request list | tokens per request. Performance (drawPerf): totals, throughput by
+   concurrency, last and best, cache ---- */
 function requestsPane(live, reqs, multi) {
   const rows = [];
   if (!multi && (live.state === "reading" || live.state === "generating"))
@@ -586,9 +590,29 @@ function sessionList(t) {
       + kv("Uptime", uptime()) : kv("Requests served", "-")) + `</dl>`;
 }
 function drawReq(live, reqs, total) {
-  html($("#p-req"), `<div class="rq"><div class="rq-main"><h3>Queue</h3>${queuePane(live)}<h3>Recent requests</h3>${requestsPane(live, reqs, total > 1)}</div>`
-    + `<div class="rq-side chart">${ctxHistory(reqs)}</div><div class="rq-side fixed">${lastList(reqs, M.best || {})}${cacheList(M.conversation, live)}</div>`
-    + `<div class="rq-side fixed">${sessionList(M.totals)}</div></div>`);
+  html($("#p-req"), `<div class="rq rq-list"><div class="rq-main"><h3>Queue</h3>${queuePane(live)}<h3>Recent requests</h3>${requestsPane(live, reqs, total > 1)}</div>`
+    + `<div class="rq-side chart">${ctxHistory(reqs)}</div></div>`);
+}
+// the Performance tab: the aggregate figures, freed from the request list so both get room
+function drawPerf(live, reqs) {
+  html($("#p-perf"), `<div class="perf"><div class="perf-col">${sessionList(M.totals)}${concurrencyPane(M.conc_stats)}</div>`
+    + `<div class="perf-col">${lastList(reqs, M.best || {})}${cacheList(M.conversation, live)}</div></div>`);
+}
+// aggregate decode throughput grouped by how many requests ran at once: the scaling story, sampled by live_line every 2 s
+function concurrencyPane(cs) {
+  const ks = cs ? Object.keys(cs).map(Number).filter(k => num(k) && cs[k] && num(cs[k].n) && cs[k].n > 0).sort((a, b) => a - b) : [];
+  if (!ks.length) return "";
+  let top = ks[0];
+  for (const k of ks) if (cs[k].avg > cs[top].avg) top = k;
+  const rows = ks.map(k => {
+    const c = cs[k], avg = num(c.avg) ? c.avg : 0, each = k > 0 ? avg / k : avg;
+    return `<tr><td>${k}${k === top && ks.length > 1 ? " ★" : ""}</td>`
+      + `<td class="r">${avg.toFixed(0)}</td><td class="r">${each.toFixed(0)}</td>`
+      + `<td class="r">${num(c.max) ? c.max.toFixed(0) : "-"}</td><td class="r">${fmt(c.n)}</td></tr>`;
+  }).join("");
+  return `<h3>Throughput by concurrency</h3><table class="mini"><thead><tr><th>At once</th>`
+    + `<th class="r">Total t/s</th><th class="r">Each t/s</th><th class="r">Peak</th><th class="r">Samples</th></tr></thead><tbody>${rows}</tbody></table>`
+    + `<p class="cap">Decode throughput (tokens per second), sampled every 2 s while generating, grouped by how many requests ran at once, since the engine last loaded. Total sums all requests; Each is the average per request. The star marks the concurrency with the highest total. A peak is the best 2 s sample, not an instant.</p>`;
 }
 
 /* ---- Hardware: 1-2 cards get the rich columns, 3-4 the compact ones, 5+ a table; the System column at the right ---- */
@@ -682,12 +706,15 @@ function drawHw(hw, st, hist, eng) {
     ["Available", "var(--basalt-800)", T - hw.ram_used]], T, 340) : bar(num(hw.ram_total) ? hw.ram_used / T : 0);
   const disk = dh ? `<div class="dsk">${spark(tail(dh), nice(Math.max(10, ...dh.filter(num))))}</div>` : "<span></span>";
   const held = num(eng.expert_slots) && num(eng.expert_total) && eng.expert_total > 0 ? `${fmt(eng.expert_slots)} <span class="u">of ${fmt(eng.expert_total)}</span>` : null;
+  const ps = M && M.timing && num(M.timing.process_started) ? M.timing.process_started : null;
+  const er = M && M.timing && num(M.timing.engine_ready) ? M.timing.engine_ready : null;
   // four blocks spread over the column's height, so a block without its pending rows leaves no hole
   const sys = `<div class="blk"><h4 title="${esc(st.cpu_name || "")}">${esc(shortCpu(st.cpu_name) || "CPU")} <span>${num(hw.cpu) ? `${Math.round(hw.cpu)}%` : ""}</span></h4>${ccd}</div>`
     + `<div class="blk"><h4>RAM <span>${gib(hw.ram_used)} / ${gib(hw.ram_total)} GiB</span></h4>${ram}</div>`
     + `<div class="blk"><div class="srow"><span>Read</span>${disk}<b>${num(hw.disk_read_mb) ? hw.disk_read_mb.toFixed(1) : "-"} <span class="u">MB/s</span></b></div></div>`
     + cells([R ? ["Page cache", `${gib(R.page_cache)} <span class="u">GiB</span>`] : null,
       when(bw, ["RAM bandwidth", `${bw} <span class="u">GB/s</span>`]), held ? ["Experts in VRAM", held, "Experts held in VRAM slots"] : null, ["Uptime", uptime()],
+      when(ps, ["Up since", sinceAbs(ps), "This server process started"]), when(er, ["Engine ready", sinceAbs(er), "When the engine last finished loading: cold load, wake or restart"]),
       ["Driver", st.driver ? `${esc(st.driver)} <span class="u">CUDA ${esc(st.cuda || "-")}</span>` : "-"],
       eng.version ? ["Basalt", `${esc(eng.version)}${commit ? ` <span class="u">${esc(commit)}</span>` : ""}`] : null]);
   html($("#p-hw"), `<div class="hw"><div class="hw-g">${gpus}</div><div class="hw-s">${sys}</div></div>`);
@@ -891,6 +918,7 @@ function draw() {
   drawTabs(live, reqs, slots, total, (M.hardware || {}).gpus || []);
   // only the open pane is drawn; the others are drawn when opened
   if (tab === "req") drawReq(live, reqs, total);
+  else if (tab === "perf") drawPerf(live, reqs);
   else if (tab === "slots") drawSlots(slots, slots.map((_, k) => tail((hist.slot_tok_s || [])[k])), reqs, total);
   else if (tab === "hw") drawHw(M.hardware || {}, M.hardware_static || {}, hist, eng);
 }
@@ -1040,7 +1068,8 @@ const connectState = stream(() => "api/state/stream", data => {
     setState("offline", state === "locked" ? "Locked" : "Offline");
   }
 });
-let lastLog = null, logInstance = null;
+let lastLog = null, logInstance = null, logState = "Connecting", logRing = "";
+const paintLogStatus = () => text($("#log-status"), logState + (logRing ? " · " + logRing : ""));
 const connectLogs = stream(() => "api/logs/stream" + (lastLog === null ? "" :
   `?after=${lastLog}&instance=${encodeURIComponent(logInstance)}`), data => {
   const reset = data.reset || (logInstance !== null && logInstance !== data.instance_id);
@@ -1049,13 +1078,21 @@ const connectLogs = stream(() => "api/logs/stream" + (lastLog === null ? "" :
   }
   logInstance = data.instance_id;
   if (data.dropped) append([{ t: Date.now() / 1000, src: "srv", lvl: "warn", msg: "Some log lines were dropped from the server buffer." }]);
+  const rg = data.ring;
+  logRing = rg && num(rg.count) && rg.count > 0
+    ? `${fmt(rg.count)} lines from ${clock(rg.first_t * 1000)} to ${clock(rg.last_t * 1000)}`
+      + (rg.dropped ? ` · ${fmt(rg.dropped)} lost since start` : "")
+    : "";
   const fresh = (data.lines || []).filter(line => lastLog === null || line.id > lastLog);
   append(fresh);
   lastLog = data.next;
+  paintLogStatus();
   if (!logCount && !reset) clearLog("No log lines yet.");
   if (reset && !fresh.length && !data.dropped) draw();
-}, state => text($("#log-status"), { connecting: "Connecting", locked: "API key required",
-  live: "Live", offline: "Disconnected; retrying" }[state]));
+}, state => {
+  logState = { connecting: "Connecting", locked: "API key required", live: "Live", offline: "Disconnected; retrying" }[state] || state;
+  paintLogStatus();
+});
 $("#auth").onsubmit = e => {
   e.preventDefault(); apiKey = $("#key").value.trim(); storeSet("basalt.key", apiKey);
   connectState(); connectLogs();

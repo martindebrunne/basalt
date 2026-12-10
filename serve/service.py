@@ -243,6 +243,7 @@ class Service:
         self.waiting: dict[int, dict] = {}              # single stream: requests waiting for the turn
         self.best: dict[str, dict] = {}                 # fastest whole request of this engine: "decode", "prefill"
         self._best_gen = getattr(self.engine, "gen", 0)  # the engine process the figures came from
+        self.conc_stats: dict[int, list] = {}           # aggregate decode rate sampled by concurrency: k -> [sum, count, max]; shared on accounting, reset with the engine gen
         self.history = collections.deque(maxlen=500)    # finished requests, newest last
         self.requests_done = 0                           # finished requests since start
         self.totals = {"prompt": 0, "reused": 0, "written": 0, "prompt_ms": 0.0, "decode_ms": 0.0}   # their sums
@@ -256,6 +257,8 @@ class Service:
         self.last_timings = None                         # last request's timings
         self.last_request_at = None                      # last request start or finish
         self.started_at = time.time()
+        self.process_started_at = time.time()       # this server process: never overwritten by load_totals (started_at is the cumulative counters window)
+        self.engine_ready_at = None                 # when the engine last finished loading (cold load, wake or restart); None until then
         self.status_lock = threading.Lock()
         self.monitor = Monitor(self)
         self.accounting = self
@@ -471,6 +474,7 @@ class Service:
         self.loading = True
         try:
             self._ensure_loaded()
+            self.engine_ready_at = time.time()      # a success only: the finally below also runs when the load fails
             if self.on_loaded is not None:
                 self.on_loaded()
         except (EngineDied, GpuBusy) as e:
@@ -1201,12 +1205,18 @@ class Service:
         with self.status_lock:
             self._drop_stale_best()
             best = {k: dict(v) for k, v in self.best.items()}
+            conc = {str(k): {"avg": (v[0] / v[1]) if v[1] else 0.0, "max": v[2], "n": v[1]}
+                    for k, v in account.conc_stats.items()}     # one consistent snapshot, under the same lock as best
         console = getattr(self.engine, "console", None)
         return {**({"slots": rows if self.loaded() else []} if include_slots else {}),
                 "engine": engine, "live": live, "requests": hist[::-1][:REQUESTS_SHOWN], "best": best,
                 "experts_map": console.expert_map() if console is not None else None,
                 "gaps": console.gaps() if console is not None else None,
                 "totals": totals, "conversation": dict(getattr(self.engine, "conversation", None) or {}),
+                "timing": {"process_started": int(self.process_started_at),
+                           "engine_ready": int(self.engine_ready_at) if self.engine_ready_at else None,
+                           "counters_since": int(account.started_at)},
+                "conc_stats": conc,
                 "hardware": hardware_view(tel["now"], tel["static"], info, cards, l3), "hardware_static": tel["static"],
                 "history": tel["history"]}
 
@@ -1228,6 +1238,7 @@ class Service:
         gen = getattr(self.engine, "gen", self._best_gen)
         if gen != self._best_gen:
             self._best_gen, self.best = gen, {}
+            self.accounting.conc_stats = {}         # the scaling figures are facts about the engine too: a restarted engine starts its own
 
     def _note_best(self, r: dict) -> None:
         """Keep finished request `r` as the best decode or prefill when it is the fastest big enough one.
@@ -1257,8 +1268,11 @@ class Service:
     def v1_status(self) -> dict:
         """GET /v1/status: model, context, APIs, activity and last timings, for clients that poll status."""
         with self.status_lock:
+            self._drop_stale_best()
             s = dict(self.status)
             last_t, last_at = (dict(self.last_timings) if self.last_timings else None), self.last_request_at
+            conc = {str(k): {"avg": (v[0] / v[1]) if v[1] else 0.0, "max": v[2], "n": v[1]}
+                    for k, v in self.accounting.conc_stats.items()}
         tel = self.telemetry.snapshot() if getattr(self, "telemetry", None) else {"now": {}, "static": {}}
         gpus, gpus_static = (tel.get("now") or {}).get("gpus") or [], (tel.get("static") or {}).get("gpus") or []
         hw, name = (gpus[0] if gpus else {}), (gpus_static[0].get("name") if gpus_static else None)
@@ -1278,6 +1292,8 @@ class Service:
                                   "constrained_decoding": bool(self.grammar_engine), "stream_buffered": False},
             "engine": (getattr(self.engine, "info", {}) or {}).get("version"),
             "started": int(self.started_at), "uptime_s": int(time.time() - self.started_at),
+            "process_started": int(self.process_started_at), "process_uptime_s": int(time.time() - self.process_started_at),
+            "engine_ready": int(self.engine_ready_at) if self.engine_ready_at else None,
             "cache_max_tokens": ctx,
             # the cells of K/V all sessions together can hold before a request is refused (None: no elastic KV)
             "context": {"native": ctx, "max_positions": ctx,
@@ -1285,6 +1301,7 @@ class Service:
             "concurrency": {"serving": max(1, int(getattr(self.engine, "batch", 0) or 0)),
                             "requested": max(1, int(getattr(self.engine, "batch", 0) or 0)),
                             **self.scheduler()},
+            "conc_stats": conc,
             "dialects": ["/v1/chat/completions", "/v1/messages", "/v1/responses"],
             "vision": {"enabled": images, "available": images, "error": None},
             "activity": {"requests": self.requests_done + int(busy), "in_flight": int(busy) + int(s.get("queued") or 0),
@@ -1644,12 +1661,22 @@ class Service:
         if not rows:
             return None
         parts, total = [], 0.0
+        conc_k = len(rows)                              # a sample needs every row aged past LIVE_MIN_S: a too-young one skips the tick rather than pulling the average down
         for slot, st in sorted(rows, key=lambda r: r[0]):
             seen = now - st["first_token"]
             rate = st["generated"] / seen if seen >= LIVE_MIN_S else None   # too soon after the first token for a rate
-            total += rate or 0.0
+            if rate is None:
+                conc_k = None
+            else:
+                total += rate
             parts.append(f"{slot_tag(None if slot < 0 else slot)} tg={st['generated']}/{st.get('max_tokens')}"
                          + (f" {rate:.1f}t/s" if rate is not None else ""))
+        if conc_k:
+            with self.status_lock:                      # shared across replicas; _progress does not hold it, live_line released it above
+                b = self.accounting.conc_stats.setdefault(conc_k, [0.0, 0, 0.0])
+                b[0] += total; b[1] += 1
+                if total > b[2]:
+                    b[2] = total
         return "[server] live | " + " | ".join(parts) + f" | total {total:.0f}t/s"
 
     def _progress(self, last_print, every=1.0, st=None):
