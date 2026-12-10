@@ -58,7 +58,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          fetch-depth: 0   # the tags: the archive is named after them (git describe)
+          fetch-depth: 0   # the history...
+          fetch-tags: true   # ... and the tags: the archive is named after them (git describe)
 
       - uses: ./.github/actions/toolchain
         with:
