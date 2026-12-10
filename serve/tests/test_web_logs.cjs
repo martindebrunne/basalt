@@ -69,11 +69,25 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../web/app.js"), "utf8"
   ]);
   append([]);
   globalThis.loadedState = {
-    logCount, warnCount, classes: $("#log").children.map(c => c.className),
+    logCount, warnCount, errCount, classes: $("#log").children.map(c => c.className),
     tickerLvl: $("#ticker").dataset.lvl,
-  };`, ctx);
+    warnLabel: $('#lfilter button[data-f="warn"]').textContent,
+    errLabel: $('#lfilter button[data-f="err"]').textContent,
+  };
+  clearLog("No log lines yet.");   // an empty log under a filter is what the note is for
+  logFilter = "err"; applyFilter();
+  globalThis.errNote = $("#log").children.some(c => c.className.includes("filter-note"));
+  logFilter = "all"; applyFilter();
+  globalThis.noteGone = !$("#log").children.some(c => c.className.includes("filter-note"));
+  globalThis.cacheHtml = cacheList({ parked: 2, bytes: 3221225472, disk: 4, disk_bytes: 6442450944,
+                                     restores_ram: 5, restores_disk: 7 }, { state: "loaded" });`, ctx);
 assert.deepEqual(JSON.parse(JSON.stringify(ctx.emptyState)), { logCount: 0, warnCount: 0, placeholder: ["No log lines yet."] });
-assert.deepEqual(JSON.parse(JSON.stringify(ctx.loadedState)), { logCount: 3, warnCount: 2, classes: ["", "warn", "err"], tickerLvl: "err" });
+assert.deepEqual(JSON.parse(JSON.stringify(ctx.loadedState)), { logCount: 3, warnCount: 2, errCount: 1,
+  classes: ["", "warn", "err"], tickerLvl: "err", warnLabel: "Warnings (2)", errLabel: "Errors (1)" });
+assert.ok(ctx.errNote, "the err filter notes an empty list");
+assert.ok(ctx.noteGone, "the note leaves with the filter");
+assert.ok(ctx.cacheHtml.includes("On disk") && ctx.cacheHtml.includes("4 chats")
+  && ctx.cacheHtml.includes("5 from RAM · 7 from disk"), "the cache panel shows the disk tier and the restore split");
 
 // Verify app.js tolerates restricted sessionStorage (private mode / sandboxed iframe).
 const restrictedCtx = {
