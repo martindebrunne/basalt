@@ -1929,6 +1929,7 @@ bool SessionRuntime::next_batch_window() {
             continue;
         }
         if (r.status != basalt::model::Status::Refused) {
+            basalt::log::warn("basalt serve", "batch window: %s", r.message.c_str());   // the ring carries it; the ERR alone goes to stdout
             std::printf("ERR %s\n", r.message.c_str());
             return false;
         }
