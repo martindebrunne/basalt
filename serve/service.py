@@ -246,7 +246,8 @@ class Service:
         self.conc_stats: dict[int, list] = {}           # aggregate decode rate sampled by how many decode slots the engine decodes on: k -> [sum, count, max]; shared on accounting, reset with the engine gen
         self.history = collections.deque(maxlen=500)    # finished requests, newest last
         self.requests_done = 0                           # finished requests since start
-        self.totals = {"prompt": 0, "reused": 0, "written": 0, "prompt_ms": 0.0, "decode_ms": 0.0}   # their sums
+        from serve.totals import totals_zero
+        self.totals = totals_zero()   # the lifetime sums; the read/dec pairs tie tokens to the clock that timed them
         from serve.prometheus import PromStats
         self.prom = PromStats()                          # latency histograms & finish/draft totals for /metrics
         self.totals_path = None                          # persistent counters file (None: this start only)
@@ -304,7 +305,7 @@ class Service:
             with self.status_lock:
                 snap = {"since": int(self.started_at), "requests": self.requests_done, **self.totals}
                 merged = totals_add_saved(snap, saved)
-                for k in ("prompt", "reused", "written", "prompt_ms", "decode_ms"):
+                for k in self.totals:                          # every persisted key, the paired clocks included
                     if k in merged:
                         self.totals[k] = merged[k]
                 if "requests" in merged:
@@ -2327,6 +2328,14 @@ class Service:
                                              ("prompt_ms", last.get("prompt_ms") or 0.0),
                                              ("decode_ms", last.get("decode_ms") or 0.0)):
                                 account.totals[key] += add
+                            # the averages pair tokens with the clock that timed them: a request without its DONE adds
+                            # tokens to the sums above but not to these, so they never mix the two
+                            if last.get("prompt_ms"):
+                                account.totals["read_ms"] += last["prompt_ms"]
+                                account.totals["read_tokens"] += max(0, seen - (last.get("reused") or 0))
+                            if last.get("decode_ms"):
+                                account.totals["dec_ms"] += last["decode_ms"]
+                                account.totals["dec_tokens"] += last.get("generated") or 0
                             account._save_totals()
                             if st.get("slot") is not None:
                                 self.slot_last[st["slot"]] = {"ctx": seen + n, "offered": last.get("drafts_offered"),
@@ -2606,6 +2615,14 @@ class Service:
                                              ("prompt_ms", last.get("prompt_ms") or 0.0),
                                              ("decode_ms", last.get("decode_ms") or 0.0)):
                                 account.totals[key] += add
+                            # the averages pair tokens with the clock that timed them: a request without its DONE adds
+                            # tokens to the sums above but not to these, so they never mix the two
+                            if last.get("prompt_ms"):
+                                account.totals["read_ms"] += last["prompt_ms"]
+                                account.totals["read_tokens"] += max(0, seen - (last.get("reused") or 0))
+                            if last.get("decode_ms"):
+                                account.totals["dec_ms"] += last["decode_ms"]
+                                account.totals["dec_tokens"] += last.get("generated") or 0
                             account._save_totals()
                             if st.get("slot") is not None:
                                 self.slot_last[st["slot"]] = {"ctx": seen + n, "offered": last.get("drafts_offered"),

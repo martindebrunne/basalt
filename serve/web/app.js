@@ -29,7 +29,7 @@ let M = null;          // the last combined state snapshot
 /* ---- fields the page draws once the server sends them. Each is read only through ahead(); until it arrives, its panel is
    hidden or shows what the server sends now, never a made-up figure. Keyed by where the field lives. ---- */
 const PENDING = {
-  hardware: ["ram_bw_gbs"],                              // RAM bandwidth, measured while serving
+  hardware: [],            // nothing waits on the server in this scope yet
 };
 const ahead = (o, k) => o == null ? undefined : o[k];
 
@@ -565,9 +565,10 @@ function lastList(reqs, best) {
     + kv("Prompt", r && num(r.prompt_tokens) ? `${fmt(r.prompt_tokens)} tok${num(r.prompt_ms) ? ` in ${(r.prompt_ms / 1000).toFixed(2)} s` : ""}` : "-")
     + kv("Prefix cache hit", r && r.prompt_tokens > 0 && num(r.reused) ? `${Math.round(r.reused / r.prompt_tokens * 100)}%` : "-")
     + kv("Decode", r && num(r.decode_tok_s) ? `${r.decode_tok_s.toFixed(1)} tok/s` : "-") + `</dl>`
-    + `<h3>Best since the server started</h3><dl class="kv">`
+    + `<h3>Best since the engine last loaded</h3><dl class="kv">`
     + (bd ? `<div title="${esc(bd.id)}, ${fmt(bd.output_tokens)} tokens, ${clock(bd.time * 1000)}"><dt>Decode</dt><dd>${fmt(bd.tok_s, 1)} tok/s</dd></div>` : kv("Decode", "-"))
-    + (bp ? `<div title="${esc(bp.id)}, ${fmt(bp.read_tokens)} tokens read, ${clock(bp.time * 1000)}${bp.recent ? ", the fastest of the recent requests" : ""}"><dt>Prefill</dt><dd>${fmt(bp.tok_s)} tok/s</dd></div>` : kv("Prefill", "-")) + `</dl>`;
+    + (bp ? `<div title="${esc(bp.id)}, ${fmt(bp.read_tokens)} tokens read, ${clock(bp.time * 1000)}${bp.recent ? ", the fastest of the recent requests" : ""}"><dt>Prefill</dt><dd>${fmt(bp.tok_s)} tok/s</dd></div>` : kv("Prefill", "-")) + `</dl>`
+    + `<p class="cap">Best = the fastest single request since the engine last loaded (a max, not an average).</p>`;
 }
 function cacheList(conv, live) {
   const up = !["unloaded", "asleep", "loading"].includes(live.state) && conv, refused = up && num(conv.refused) && conv.refused > 0;
@@ -584,10 +585,10 @@ function cacheList(conv, live) {
 function sessionList(t) {
   const n = t && num(t.requests) ? t : null;
   return `<h3>Totals</h3><dl class="kv">`
-    + (n ? kv("Requests served", fmt(n.requests)) + kv("Tokens written", fmt(n.written)) + kv("Prompt tokens", fmt(n.prompt)) + kv("Reused from cache", fmt(n.reused))
+    + (n ? kv("Requests served", fmt(n.requests)) + kv("Output tokens", fmt(n.written)) + kv("Prompt tokens", fmt(n.prompt)) + kv("Reused from cache", fmt(n.reused))
       + kv("Time reading", dur(n.prompt_ms)) + kv("Time generating", dur(n.decode_ms))
-      + kv("Average decode", n.decode_ms > 0 ? `${(n.written / (n.decode_ms / 1000)).toFixed(1)} <span class="u">tok/s</span>` : "-")
-      + kv("Average read", n.prompt_ms > 0 ? `${fmt((n.prompt - n.reused) / (n.prompt_ms / 1000))} <span class="u">tok/s</span>` : "-")
+      + kv("Average decode", n.dec_ms > 0 ? `${(n.dec_tokens / (n.dec_ms / 1000)).toFixed(1)} <span class="u">tok/s</span>` : "-")
+      + kv("Average read", n.read_ms > 0 ? `${fmt(n.read_tokens / (n.read_ms / 1000))} <span class="u">tok/s</span>` : "-")
       + kv("Uptime", uptime()) : kv("Requests served", "-")) + `</dl>`;
 }
 function drawReq(live, reqs, total) {
@@ -605,15 +606,19 @@ function concurrencyPane(cs) {
   if (!ks.length) return "";
   let top = ks[0];
   for (const k of ks) if (cs[k].avg > cs[top].avg) top = k;
+  let peakK = ks[0];
+  for (const k of ks) if (cs[k].max > cs[peakK].max) peakK = k;   // the summed rate's best sample, over every concurrency
   const rows = ks.map(k => {
     const c = cs[k], avg = num(c.avg) ? c.avg : 0, each = k > 0 ? avg / k : avg;
     return `<tr><td>${k}${k === top && ks.length > 1 ? " ★" : ""}</td>`
       + `<td class="r">${avg.toFixed(0)}</td><td class="r">${each.toFixed(0)}</td>`
       + `<td class="r">${num(c.max) ? c.max.toFixed(0) : "-"}</td><td class="r">${fmt(c.n)}</td></tr>`;
   }).join("");
-  return `<h3>Throughput by concurrency</h3><table class="mini"><thead><tr><th>At once</th>`
-    + `<th class="r">Total t/s</th><th class="r">Each t/s</th><th class="r">Peak</th><th class="r">Samples</th></tr></thead><tbody>${rows}</tbody></table>`
-    + `<p class="cap">Decode throughput (tokens per second), sampled every 2 s while generating, grouped by how many decode slots the engine occupied at once, since the engine last loaded. That count is the distinct batch slots decoding, up to the engine's batch; a slot shared by several requests counts once; the waiting requests are the Requests tab's queue figure. Total sums the requests decoding on them; Each is the average per occupied slot. The star marks the concurrency with the highest total. A peak is the best 2 s sample, not an instant.</p>`;
+  return `<h3>Throughput by concurrency</h3>`
+    + `<p class="cap">Max total decode: <b>${num(cs[peakK].max) ? cs[peakK].max.toFixed(0) : "-"} t/s</b> (a max over every concurrency), the best single 2 s poll of the summed decode rate, one request alone or several added together, since the engine last loaded.</p>`
+    + `<table class="mini"><thead><tr><th>At once</th>`
+    + `<th class="r">Avg total t/s</th><th class="r">Avg each t/s</th><th class="r">Peak t/s</th><th class="r">Samples</th></tr></thead><tbody>${rows}</tbody></table>`
+    + `<p class="cap">Decode throughput (tokens per second), sampled every 2 s while generating, grouped by how many decode slots the engine occupied at once, since the engine last loaded. That count is the distinct batch slots decoding, up to the engine's batch; a slot shared by several requests counts once; the waiting requests are the Requests tab's queue figure. Each column names its type: Avg total is the MEAN summed decode rate of the requests decoding on those slots; Avg each is that mean divided by the occupied slots; Peak is the BEST single 2 s poll at that concurrency; Samples is how many polls fed it. A peak is the best 2 s poll, not an instant. The star marks the concurrency with the highest Avg total.</p>`;
 }
 
 /* ---- Hardware: 1-2 cards get the rich columns, 3-4 the compact ones, 5+ a table; the System column at the right ---- */
@@ -701,7 +706,7 @@ function drawHw(hw, st, hist, eng) {
     : G.length > 4 ? `<div class="gtab">${sbTable(G, G.map(g => H[g.index] || {}), title)}</div>`
     : G.length <= 2 ? `<div class="gpus rich n${G.length}">${G.map(g => gpuRich(g, H[g.index] || {}, title(g), G.length === 1 ? "one" : "two")).join("")}</div>`
     : `<div class="gpus n${G.length}">${G.map(g => sbGpu(g, H[g.index] || {}, title(g), named[g.index], gpuFoot(g))).join("")}</div>`;
-  const R = hw.ram_parts, T = hw.ram_total || 1, dh = hw.disk_hist, bw = ahead(hw, "ram_bw_gbs"), commit = eng.commit;
+  const R = hw.ram_parts, T = hw.ram_total || 1, dh = hw.disk_hist, commit = eng.commit;
   const ccd = (hw.cpu_ccd || []).map((v, i) => `<div class="ccd"><span>CCD ${i}</span>${bar(num(v) ? v / 100 : 0)}<b>${num(v) ? `${Math.round(v)}%` : "-"}</b></div>`).join("");
   const ram = R ? labelledBar([["Experts", "var(--t-cpu)", R.experts], ["Other", "var(--raised)", R.other],
     ["Available", "var(--basalt-800)", T - hw.ram_used]], T, 340) : bar(num(hw.ram_total) ? hw.ram_used / T : 0);
@@ -714,7 +719,7 @@ function drawHw(hw, st, hist, eng) {
     + `<div class="blk"><h4>RAM <span>${gib(hw.ram_used)} / ${gib(hw.ram_total)} GiB</span></h4>${ram}</div>`
     + `<div class="blk"><div class="srow"><span>Read</span>${disk}<b>${num(hw.disk_read_mb) ? hw.disk_read_mb.toFixed(1) : "-"} <span class="u">MB/s</span></b></div></div>`
     + cells([R ? ["Page cache", `${gib(R.page_cache)} <span class="u">GiB</span>`] : null,
-      when(bw, ["RAM bandwidth", `${bw} <span class="u">GB/s</span>`]), held ? ["Experts in VRAM", held, "Experts held in VRAM slots"] : null, ["Uptime", uptime()],
+      held ? ["Experts in VRAM", held, "Experts held in VRAM slots"] : null, ["Uptime", uptime()],
       when(ps, ["Up since", sinceAbs(ps), "This server process started"]), when(er, ["Engine ready", sinceAbs(er), "When the engine last finished loading: cold load, wake or restart"]),
       ["Driver", st.driver ? `${esc(st.driver)} <span class="u">CUDA ${esc(st.cuda || "-")}</span>` : "-"],
       eng.version ? ["Basalt", `${esc(eng.version)}${commit ? ` <span class="u">${esc(commit)}</span>` : ""}`] : null]);
