@@ -95,8 +95,12 @@ jobs:
           ctest --test-dir build -L cpu -LE avx512 -j 4 --output-on-failure --timeout 300
 
       - name: Package
-        # --abbrev=0: the bare tag (v0.7.2). package_release' tag form rejects describe's -N-gSHA suffix
-        run: python tools/package_release.py --tag "$(git describe --tags --abbrev=0)" --platform windows-x64 --out dist
+        # the version comes from CMakeLists, not from git: this fork carries no tags at all, and describe's
+        # -N-gSHA suffix would fail package_release' tag form anyway
+        run: >
+          python tools/package_release.py
+          --tag "v$(sed -n 's/^project(basalt VERSION \([0-9.]*\).*$/\1/p' CMakeLists.txt)"
+          --platform windows-x64 --out dist
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
