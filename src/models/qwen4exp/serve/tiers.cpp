@@ -346,6 +346,11 @@ bool QfnEngine::xq_round() {
         }
         const int32_t slot = host_res[(size_t) s.lout * g.n_expert + s.out];
         if (slot < 0) return true;
+        if (xcache.device_slot(slot) == nullptr) {   // the cache shrank under this plan: the slot is gone, the expert stays on the CPU
+            basalt::log::warn("basalt serve", "an adaptive swap's cache slot is gone (layer %d, expert %d, slot %d)",
+                             (int) s.lout, (int) s.out, (int) slot);
+            return true;
+        }
         const bool xchg = src.complement_ready() && (p2p || src.has_resident(s.layer, s.in)) &&
                           !src.has_resident(s.lout, s.out);
         uint64_t off = 0;
@@ -448,11 +453,20 @@ bool QfnEngine::xq_advance(bool wait) {
             res_upload();
             ver.dm_fence(adapt_stream);
         }
+        xq_copy_ok.assign(xq.size(), 1);
         bool deferred = false, p2p = false;
-        for (const XSwap& x : xq) {   // stream order keeps each behind its slot's eviction copy
+        for (size_t i = 0; i < xq.size(); ++i) {   // stream order keeps each behind its slot's eviction copy
+            const XSwap& x = xq[i];
             std::string perr;
             if (x.p2p) {
-                if (!peer.copy_to(x.layer, x.in, xcache.device_slot(x.slot), adapt_stream, perr)) {
+                uint8_t* dst = xcache.device_slot(x.slot);
+                if (dst == nullptr) {   // the cache shrank under this plan: the slot is gone, the swap is re-planned
+                    xq_copy_ok[i] = 0;
+                    basalt::log::warn("basalt serve", "adaptive swap copy failed (layer %d, slot %d): the cache slot is gone",
+                                     (int) x.layer, (int) x.slot);
+                    continue;
+                }
+                if (!peer.copy_to(x.layer, x.in, dst, adapt_stream, perr)) {
                     basalt::log::error("basalt serve", "%s", perr.c_str());
                     return false;
                 }
@@ -486,7 +500,6 @@ bool QfnEngine::xq_advance(bool wait) {
             }
             pw = w;
         }
-        xq_copy_ok.assign(xq.size(), 1);
         xq_word_failed = false;
         if (deferred) {   // the RAM copies are queued once the next window is launched, and run beside it
             auto copies = [this, pw, timing] {
@@ -500,8 +513,9 @@ bool QfnEngine::xq_advance(bool wait) {
                     const uint32_t idx = ord[k];
                     const XSwap& x = xq[idx];
                     const uint8_t* b = srcp->blob(x.layer, x.in);
+                    uint8_t* dst = xcache.device_slot(x.slot);
                     const size_t bytes = (size_t) lay2.blob_bytes(x.layer);
-                    if (b == nullptr || cudaMemcpyAsync(xcache.device_slot(x.slot), b, bytes,
+                    if (b == nullptr || dst == nullptr || cudaMemcpyAsync(dst, b, bytes,
                                                         cudaMemcpyHostToDevice, adapt_stream) != cudaSuccess) {
                         xq_copy_ok[idx] = 0;
                         basalt::log::warn("basalt serve", "adaptive swap copy failed (layer %d, slot %d): %s",
