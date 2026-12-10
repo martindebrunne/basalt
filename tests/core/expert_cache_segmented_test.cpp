@@ -127,9 +127,9 @@ int main() {
         if (c.slot_of(0, 39) != 39) return fail("resident before the shrink");
         if (!c.shrink(32ll << 20, err)) return fail("residency shrink", err);
         if (c.slots() != 32) return fail("residency shrunk sizes");
-        if (c.slot_of(0, 39) != kNotResident) return fail("the sweep cleared the unmapped slot");
+        if (c.slot_of(0, 39) != basalt::core::kNotResident) return fail("the sweep cleared the unmapped slot");
         if (c.slot_of(0, 10) != 10) return fail("the sweep kept the mapped slot");
-        if (c.admit(0, 40) != kNotResident) return fail("full at the live count");
+        if (c.admit(0, 40) != basalt::core::kNotResident) return fail("full at the live count");
         if (!c.grow(64ll << 20, err) || c.slots() != 64) return fail("residency grow", err);
         if (c.admit(0, 39) != 32) return fail("re-admitted inside the live slots");
         c.close();
