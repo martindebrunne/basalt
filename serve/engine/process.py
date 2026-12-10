@@ -413,10 +413,8 @@ class ProcessEngine:
         log_start = os.path.getsize(log) if log else 0  # where this start's log lines begin
         self.log_start = log_start
         if log:
-            visible = (env or os.environ).get("CUDA_VISIBLE_DEVICES", "")
-            gpus = [int(x) for x in visible.split(",") if x.strip().isdigit()]
             narrator = threading.Thread(target=narrate_start, args=(log, os.path.getsize(log), loading),
-                                        kwargs={"gpus": gpus, "on_progress": self._note_load, "kv_rooms": kv_rooms},
+                                        kwargs={"on_progress": self._note_load, "kv_rooms": kv_rooms},
                                         daemon=True)
             narrator.start()
         sink = None if log else ProcessEngine.stderr_sink
