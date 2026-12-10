@@ -2365,7 +2365,7 @@ class LiveRate(unittest.TestCase):
         self.assertNotIn("acc=", self.live([(0, 454, 2048, 4.0, 150, 454)], now))      # exact figures only on the done line
 
     def test_concurrency_stats_group_the_live_rates(self):
-        """live_line samples the aggregate decode rate by how many requests ran at once, on the shared accounting."""
+        """live_line samples the aggregate decode rate by how many decode slots the engine occupied, on the shared accounting."""
         now = time.time()
         self.live([(0, 400, 2048, 4.0, 0, 0), (1, 300, 1024, 3.0, 0, 0)], now)     # two slots, 100 t/s each
         self.assertEqual(self.svc.metrics()["conc_stats"], {"2": {"avg": 200.0, "max": 200.0, "n": 1}})
@@ -2380,13 +2380,21 @@ class LiveRate(unittest.TestCase):
         self.assertEqual(self.svc.metrics()["conc_stats"], {})
 
     def test_a_queued_row_does_not_key_the_sample(self):
-        """Behind a deep queue most open requests only wait: the sample keys on the requests the engine decodes
-        (the rows holding a slot), not on every open one, so the key stays at the batch's size and the rate is
-        the decoding requests' alone (100+75+50+25, the slotless row's 225 left out)."""
+        """Behind a deep queue most open requests only wait: the sample keys on the DISTINCT decode slots the
+        engine occupies (a slot shared by several requests counts once), not on every open one, so the key stays
+        at the batch's size and the rate is the decoding requests' alone (100+75+50+25, the slotless 225 out)."""
         now = time.time()
         self.live([(0, 400, 2048, 4.0, 0, 0), (1, 300, 1024, 4.0, 0, 0), (2, 200, 512, 4.0, 0, 0),
                    (3, 100, 512, 4.0, 0, 0), (None, 900, 2048, 4.0, 0, 0)], now)
         self.assertEqual(self.svc.metrics()["conc_stats"], {"4": {"avg": 250.0, "max": 250.0, "n": 1}})
+
+    def test_a_shared_slot_counts_once(self):
+        """The axis is the occupied decode slots, not the requests riding them: two requests sharing one slot key
+        the sample on 1, and their rates still sum into it (100 + 75 t/s on that single occupied slot).  In production
+        _slot_of keeps a slot to its end (service.py:1641-1649), so a slot can be held by two requests at once."""
+        now = time.time()
+        self.live([(0, 400, 2048, 4.0, 0, 0), (0, 300, 1024, 4.0, 0, 0)], now)
+        self.assertEqual(self.svc.metrics()["conc_stats"], {"1": {"avg": 175.0, "max": 175.0, "n": 1}})
 
     def test_a_too_young_queued_row_does_not_spoil_the_sample(self):
         """The freshness rule guards the sample's own rows: a queued row (no slot) too young for a rate is not
@@ -2397,8 +2405,8 @@ class LiveRate(unittest.TestCase):
         self.assertEqual(self.svc.metrics()["conc_stats"], {"4": {"avg": 250.0, "max": 250.0, "n": 1}})
 
     def test_the_live_line_total_counts_every_generating_request(self):
-        """The line's total sums every generating request, the slotless one included; only conc_stats is bounded
-        to the requests the engine decodes."""
+        """The line's total sums every generating request, the slotless one included; only conc_stats is keyed
+        on the distinct decode slots the engine occupies."""
         now = time.time()
         line = self.live([(0, 400, 2048, 4.0, 0, 0), (1, 300, 1024, 4.0, 0, 0), (2, 200, 512, 4.0, 0, 0),
                           (3, 100, 512, 4.0, 0, 0), (None, 900, 2048, 4.0, 0, 0)], now)

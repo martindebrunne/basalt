@@ -733,7 +733,7 @@ function drawPerf(live, reqs) {
   html($("#p-perf"), `<div class="perf"><div class="perf-col">${sessionList(M.totals)}${concurrencyPane(M.conc_stats)}</div>`
     + `<div class="perf-col">${lastList(reqs, M.best || {})}${cacheList(M.conversation, live)}</div></div>`);
 }
-// aggregate decode throughput grouped by how many requests the engine decodes at once: the scaling story, sampled by live_line every 2 s
+// aggregate decode throughput grouped by how many decode slots the engine occupies at once: the scaling story, sampled by live_line every 2 s
 function concurrencyPane(cs) {
   const ks = cs ? Object.keys(cs).map(Number).filter(k => num(k) && cs[k] && num(cs[k].n) && cs[k].n > 0).sort((a, b) => a - b) : [];
   if (!ks.length) return "";

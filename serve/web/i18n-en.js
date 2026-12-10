@@ -90,7 +90,7 @@ window.BASALT_LOCALES.en = {
   "perf.each": "Each t/s",
   "perf.peak": "Peak",
   "perf.samples": "Samples",
-  "perf.cap": "Decode throughput (tokens per second), sampled every 2 s while generating, grouped by how many requests the engine decoded at once, since the engine last loaded. That count is the requests decoding, up to the batch's slots, not the requests left waiting behind them (the queue is the Requests tab's figure). Total sums the decoding requests; Each is their average. The star marks the concurrency with the highest total. A peak is the best 2 s sample, not an instant.",
+  "perf.cap": "Decode throughput (tokens per second), sampled every 2 s while generating, grouped by how many decode slots the engine occupied at once, since the engine last loaded. That count is the distinct batch slots decoding, up to the engine\'s batch; a slot shared by several requests counts once; the waiting requests are the Requests tab\'s queue figure. Total sums the requests decoding on them; Each is the average per occupied slot. The star marks the concurrency with the highest total. A peak is the best 2 s sample, not an instant.",
   "requests.requestsServed": "Requests served",
   "requests.tokensWritten": "Tokens written",
   "requests.promptTokens": "Prompt tokens",
