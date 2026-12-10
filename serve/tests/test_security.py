@@ -390,6 +390,26 @@ class OverHttp(unittest.TestCase):
                 code, body, _ = self.req("POST", "/api/totals-reset", {}, {"Content-Type": "application/json"})
             self.assertEqual(code, 200, body)
             self.assertEqual(locked_during_reset, [True])
+            for k in ("read_ms", "read_tokens", "dec_ms", "dec_tokens"):     # the reset keeps every persisted key
+                self.assertEqual(self.svc.totals[k], 0)
+            code, body, _ = self.req("POST", "/v1/chat/completions",
+                                     {"model": "m", "messages": [{"role": "user", "content": "hi"}],
+                                      "max_tokens": 8}, {"Content-Type": "application/json"})
+            self.assertEqual(code, 200, body)                                  # a request after the reset settles fine
+
+    def test_load_totals_restores_the_paired_clocks(self):
+        """A saved file's paired clocks come back: the averages stay lifetime across a restart."""
+        self.start()
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "t.totals.json"
+            p.write_text('{"read_ms": 500.0, "read_tokens": 900, "dec_ms": 700.0, "dec_tokens": 120}',
+                         encoding="utf-8")
+            self.svc.totals_path = str(p)
+            self.svc.load_totals()
+            self.assertEqual(self.svc.totals["read_ms"], 500.0)
+            self.assertEqual(self.svc.totals["read_tokens"], 900)
+            self.assertEqual(self.svc.totals["dec_ms"], 700.0)
+            self.assertEqual(self.svc.totals["dec_tokens"], 120)
 
     def test_malformed_max_tokens_returns_400(self):
         self.start()

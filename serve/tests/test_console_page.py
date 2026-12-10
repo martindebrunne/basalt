@@ -730,7 +730,9 @@ const ctx = {
 };
 vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8") + "\n" + fs.readFileSync(process.argv[3], "utf8") + `
   setTab("perf");
-  M = { totals: {}, conc_stats: { "1": { avg: 100, max: 120, n: 3 }, "4": { avg: 200, max: 250, n: 2 } },
+  M = { totals: { requests: 1, written: 6, prompt: 1000, reused: 0, prompt_ms: 0, decode_ms: 0,
+                  read_ms: 2000, read_tokens: 4, dec_ms: 2000, dec_tokens: 6 },
+        conc_stats: { "1": { avg: 100, max: 120, n: 3 }, "4": { avg: 200, max: 250, n: 2 } },
         best: {}, conversation: {} };
   drawPerf({ state: "idle" }, []);
   const perf = $("#p-perf").innerHTML;
@@ -757,7 +759,12 @@ process.stdout.write(JSON.stringify(ctx.out));
         self.assertIn('<td class="r">250</td>', o["perf"])             # the k=4 bucket's peak
         self.assertIn('<td class="r">3</td>', o["perf"])               # samples
         self.assertIn('<td class="r">2</td>', o["perf"])
-        self.assertIn("A peak is the best 2 s sample, not an instant.", o["perf"])
+        self.assertIn("A peak is the best 2 s poll, not an instant.", o["perf"])
+        self.assertIn("Max total decode: <b>250 t/s</b>", o["perf"])           # the summed rate's best sample, over every concurrency
+        self.assertIn("Output tokens", o["perf"])
+        self.assertIn("Best since the engine last loaded", o["perf"])
+        self.assertIn('3.0 <span class="u">tok/s</span>', o["perf"])           # Average decode: 6 timed tokens over 2 s
+        self.assertIn('2 <span class="u">tok/s</span>', o["perf"])             # Average read: 4 timed tokens over 2 s
         self.assertNotIn("Throughput by concurrency", o["perfEmpty"])  # no bucket: the pane stays empty
         self.assertIn("rq rq-list", o["req"])
         self.assertIn("rq-main", o["req"])

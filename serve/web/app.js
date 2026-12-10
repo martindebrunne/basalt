@@ -30,7 +30,7 @@ let active = false;    // shown: the only time anything here draws or runs
 /* ---- fields the page draws once the server sends them. Each is read only through ahead(); until it arrives, its panel is
    hidden or shows what the server sends now, never a made-up figure. Keyed by where the field lives. ---- */
 const PENDING = {
-  hardware: ["ram_bw_gbs"],                              // RAM bandwidth, measured while serving
+  hardware: [],            // nothing waits on the server in this scope yet
 };
 const ahead = (o, k) => o == null ? undefined : o[k];
 
@@ -701,7 +701,8 @@ function lastList(reqs, best) {
     + kv(esc(BTI18N.t('requests.decode')), r && num(r.decode_tok_s) ? `${r.decode_tok_s.toFixed(1)} tok/s` : "-") + `</dl>`
     + `<h3>${esc(BTI18N.t('requests.bestSinceStarted'))}</h3><dl class="kv">`
     + (bd ? `<div title="${esc(BTI18N.t('requests.bestDecodeTitle', { id: bd.id, tokens: fmt(bd.output_tokens), time: clock(bd.time * 1000) }))}"><dt>${esc(BTI18N.t('requests.decode'))}</dt><dd>${fmt(bd.tok_s, 1)} tok/s</dd></div>` : kv(BTI18N.t('requests.decode'), "-"))
-    + (bp ? `<div title="${esc(BTI18N.t('requests.bestPrefillTitle', { id: bp.id, tokens: fmt(bp.read_tokens), time: clock(bp.time * 1000) }) + (bp.recent ? `, ${esc(BTI18N.t('requests.fastestRecent'))}` : ""))}"><dt>${esc(BTI18N.t('requests.prefill'))}</dt><dd>${fmt(bp.tok_s)} tok/s</dd></div>` : kv(BTI18N.t('requests.prefill'), "-")) + `</dl>`;
+    + (bp ? `<div title="${esc(BTI18N.t('requests.bestPrefillTitle', { id: bp.id, tokens: fmt(bp.read_tokens), time: clock(bp.time * 1000) }) + (bp.recent ? `, ${esc(BTI18N.t('requests.fastestRecent'))}` : ""))}"><dt>${esc(BTI18N.t('requests.prefill'))}</dt><dd>${fmt(bp.tok_s)} tok/s</dd></div>` : kv(BTI18N.t('requests.prefill'), "-")) + `</dl>`
+    + `<p class="cap">${esc(BTI18N.t('perf.bestCap'))}</p>`;
 }
 function cacheList(conv, live) {
   const up = !["unloaded", "asleep", "loading"].includes(live.state) && conv, refused = up && num(conv.refused) && conv.refused > 0;
@@ -720,8 +721,8 @@ function sessionList(t) {
   return `<h3>${esc(BTI18N.t('requests.totals'))}</h3><dl class="kv">`
     + (n ? kv(esc(BTI18N.t('requests.requestsServed')), fmt(n.requests)) + kv(esc(BTI18N.t('requests.tokensWritten')), fmt(n.written)) + kv(esc(BTI18N.t('requests.promptTokens')), fmt(n.prompt)) + kv(esc(BTI18N.t('requests.reusedFromCache')), fmt(n.reused))
       + kv(esc(BTI18N.t('requests.timeReading')), esc(dur(n.prompt_ms))) + kv(esc(BTI18N.t('requests.timeGenerating')), esc(dur(n.decode_ms)))
-      + kv(esc(BTI18N.t('requests.averageDecode')), n.decode_ms > 0 ? `${(n.written / (n.decode_ms / 1000)).toFixed(1)} <span class="u">tok/s</span>` : "-")
-      + kv(esc(BTI18N.t('requests.averageRead')), n.prompt_ms > 0 ? `${fmt((n.prompt - n.reused) / (n.prompt_ms / 1000))} <span class="u">tok/s</span>` : "-")
+      + kv(esc(BTI18N.t('requests.averageDecode')), n.dec_ms > 0 ? `${(n.dec_tokens / (n.dec_ms / 1000)).toFixed(1)} <span class="u">tok/s</span>` : "-")
+      + kv(esc(BTI18N.t('requests.averageRead')), n.read_ms > 0 ? `${fmt(n.read_tokens / (n.read_ms / 1000))} <span class="u">tok/s</span>` : "-")
       + kv(esc(BTI18N.t('requests.uptime')), esc(uptime())) : kv(esc(BTI18N.t('requests.requestsServed')), "-")) + `</dl>`;
 }
 function drawReq(live, reqs, total) {
@@ -739,14 +740,18 @@ function concurrencyPane(cs) {
   if (!ks.length) return "";
   let top = ks[0];
   for (const k of ks) if (cs[k].avg > cs[top].avg) top = k;
+  let peakK = ks[0];
+  for (const k of ks) if (cs[k].max > cs[peakK].max) peakK = k;   // the summed rate's best sample, over every concurrency
   const rows = ks.map(k => {
     const c = cs[k], avg = num(c.avg) ? c.avg : 0, each = k > 0 ? avg / k : avg;
     return `<tr><td>${k}${k === top && ks.length > 1 ? " ★" : ""}</td>`
       + `<td class="r">${avg.toFixed(0)}</td><td class="r">${each.toFixed(0)}</td>`
       + `<td class="r">${num(c.max) ? c.max.toFixed(0) : "-"}</td><td class="r">${fmt(c.n)}</td></tr>`;
   }).join("");
-  return `<h3>${esc(BTI18N.t('perf.title'))}</h3><table class="mini"><thead><tr><th>${esc(BTI18N.t('perf.atOnce'))}</th>`
-    + `<th class="r">${esc(BTI18N.t('perf.total'))}</th><th class="r">${esc(BTI18N.t('perf.each'))}</th><th class="r">${esc(BTI18N.t('perf.peak'))}</th><th class="r">${esc(BTI18N.t('perf.samples'))}</th></tr></thead><tbody>${rows}</tbody></table>`
+  return `<h3>${esc(BTI18N.t('perf.title'))}</h3>`
+    + `<p class="cap">${esc(BTI18N.t('perf.maxTotalCap', { max: num(cs[peakK].max) ? cs[peakK].max.toFixed(0) : "-" }))}</p>`
+    + `<table class="mini"><thead><tr><th>${esc(BTI18N.t('perf.atOnce'))}</th>`
+    + `<th class="r">${esc(BTI18N.t('perf.avgTotal'))}</th><th class="r">${esc(BTI18N.t('perf.avgEach'))}</th><th class="r">${esc(BTI18N.t('perf.peakTs'))}</th><th class="r">${esc(BTI18N.t('perf.samples'))}</th></tr></thead><tbody>${rows}</tbody></table>`
     + `<p class="cap">${esc(BTI18N.t('perf.cap'))}</p>`;
 }
 
@@ -835,7 +840,7 @@ function drawHw(hw, st, hist, eng) {
     : G.length > 4 ? `<div class="gtab">${sbTable(G, G.map(g => H[g.index] || {}), title)}</div>`
     : G.length <= 2 ? `<div class="gpus rich n${G.length}">${G.map(g => gpuRich(g, H[g.index] || {}, title(g), G.length === 1 ? "one" : "two")).join("")}</div>`
     : `<div class="gpus n${G.length}">${G.map(g => sbGpu(g, H[g.index] || {}, title(g), named[g.index], gpuFoot(g))).join("")}</div>`;
-  const R = hw.ram_parts, T = hw.ram_total || 1, dh = hw.disk_hist, bw = ahead(hw, "ram_bw_gbs"), commit = eng.commit;
+  const R = hw.ram_parts, T = hw.ram_total || 1, dh = hw.disk_hist, commit = eng.commit;
   const ccd = (hw.cpu_ccd || []).map((v, i) => `<div class="ccd"><span>CCD ${i}</span>${bar(num(v) ? v / 100 : 0)}<b>${num(v) ? `${Math.round(v)}%` : "-"}</b></div>`).join("");
   const ram = R ? labelledBar([[esc(BTI18N.t('hardware.experts')), "var(--t-cpu)", R.experts], [esc(BTI18N.t('hardware.other')), "var(--raised)", R.other],
     [esc(BTI18N.t('hardware.available')), "var(--basalt-800)", T - hw.ram_used]], T, 340) : bar(num(hw.ram_total) ? hw.ram_used / T : 0);
@@ -846,11 +851,19 @@ function drawHw(hw, st, hist, eng) {
   // four blocks spread over the column's height, so a block without its pending rows leaves no hole
   const sys = `<div class="blk"><h4 title="${esc(st.cpu_name || "")}">${esc(shortCpu(st.cpu_name) || "CPU")} <span>${num(hw.cpu) ? `${Math.round(hw.cpu)}%` : ""}</span></h4>${ccd}</div>`
     + `<div class="blk"><h4>RAM <span>${gib(hw.ram_used)} / ${gib(hw.ram_total)} GiB</span></h4>${ram}</div>`
+<<<<<<< HEAD
     + `<div class="blk"><div class="srow"><span>${esc(BTI18N.t('hardware.read'))}</span>${disk}<b>${num(hw.disk_read_mb) ? hw.disk_read_mb.toFixed(1) : "-"} <span class="u">MB/s</span></b></div></div>`
     + cells([R ? [esc(BTI18N.t('hardware.pageCache')), `${gib(R.page_cache)} <span class="u">GiB</span>`] : null,
       when(bw, [esc(BTI18N.t('hardware.ramBandwidth')), `${bw} <span class="u">GB/s</span>`]), held ? [esc(BTI18N.t('hardware.expertsInVram')), held, BTI18N.t('hardware.expertsHeldInVram')] : null, [esc(BTI18N.t('hardware.uptime')), esc(uptime())],
       when(ps, [esc(BTI18N.t('hardware.upSince')), sinceAbs(ps), BTI18N.t('hardware.upSinceTitle')]), when(er, [esc(BTI18N.t('hardware.engineReady')), sinceAbs(er), BTI18N.t('hardware.engineReadyTitle')]),
       [esc(BTI18N.t('hardware.driver')), st.driver ? `${esc(st.driver)} <span class="u">CUDA ${esc(st.cuda || "-")}</span>` : "-"],
+=======
+    + `<div class="blk"><div class="srow"><span>Read</span>${disk}<b>${num(hw.disk_read_mb) ? hw.disk_read_mb.toFixed(1) : "-"} <span class="u">MB/s</span></b></div></div>`
+    + cells([R ? ["Page cache", `${gib(R.page_cache)} <span class="u">GiB</span>`] : null,
+      held ? ["Experts in VRAM", held, "Experts held in VRAM slots"] : null, ["Uptime", uptime()],
+      when(ps, ["Up since", sinceAbs(ps), "This server process started"]), when(er, ["Engine ready", sinceAbs(er), "When the engine last finished loading: cold load, wake or restart"]),
+      ["Driver", st.driver ? `${esc(st.driver)} <span class="u">CUDA ${esc(st.cuda || "-")}</span>` : "-"],
+>>>>>>> a8a93b03d (serve: the Performance tab types its figures and pairs the averages with their clock)
       eng.version ? ["Basalt", `${esc(eng.version)}${commit ? ` <span class="u">${esc(commit)}</span>` : ""}`] : null]);
   html($("#p-hw"), `<div class="hw"><div class="hw-g">${gpus}</div><div class="hw-s">${sys}</div></div>`);
 }

@@ -15,7 +15,8 @@ import tempfile
 import time
 from pathlib import Path
 
-TOTALS_KEYS = ("requests", "prompt", "reused", "written", "prompt_ms", "decode_ms")
+TOTALS_KEYS = ("requests", "prompt", "reused", "written", "prompt_ms", "decode_ms",
+               "read_ms", "read_tokens", "dec_ms", "dec_tokens")
 
 
 def totals_path_of(given: str, config: str | None) -> str | None:
@@ -73,6 +74,11 @@ def totals_add_saved(totals: dict, saved: dict) -> dict:
     if _finite_number(since) and since < totals.get("since", float("inf")):
         totals["since"] = since
     return totals
+
+
+def totals_zero() -> dict:
+    """A fresh lifetime counter dict: every key the file persists, at zero ('requests' is tracked apart)."""
+    return {k: (0.0 if k.endswith("_ms") else 0) for k in TOTALS_KEYS if k != "requests"}
 
 
 def totals_write_file(path: str | Path, totals: dict) -> None:
