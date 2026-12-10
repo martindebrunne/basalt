@@ -2373,10 +2373,37 @@ class LiveRate(unittest.TestCase):
         self.assertEqual(self.svc.metrics()["conc_stats"]["1"], {"avg": 100.0, "max": 100.0, "n": 1})
 
     def test_a_too_young_row_skips_the_sample(self):
-        """A sample needs every row aged past LIVE_MIN_S: a too-young one skips the tick, it does not pull the average down."""
+        """A sample needs every DECODING row aged past LIVE_MIN_S: a too-young one skips the tick, it does not
+        pull the average down.  A queued row (no slot) is not part of the sample, so it cannot spoil it."""
         now = time.time()
         self.live([(0, 400, 2048, 4.0, 0, 0), (1, 30, 1024, 0.1, 0, 0)], now)
         self.assertEqual(self.svc.metrics()["conc_stats"], {})
+
+    def test_a_queued_row_does_not_key_the_sample(self):
+        """Behind a deep queue most open requests only wait: the sample keys on the requests the engine decodes
+        (the rows holding a slot), not on every open one, so the key stays at the batch's size and the rate is
+        the decoding requests' alone (100+75+50+25, the slotless row's 225 left out)."""
+        now = time.time()
+        self.live([(0, 400, 2048, 4.0, 0, 0), (1, 300, 1024, 4.0, 0, 0), (2, 200, 512, 4.0, 0, 0),
+                   (3, 100, 512, 4.0, 0, 0), (None, 900, 2048, 4.0, 0, 0)], now)
+        self.assertEqual(self.svc.metrics()["conc_stats"], {"4": {"avg": 250.0, "max": 250.0, "n": 1}})
+
+    def test_a_too_young_queued_row_does_not_spoil_the_sample(self):
+        """The freshness rule guards the sample's own rows: a queued row (no slot) too young for a rate is not
+        part of it, so it skips nothing."""
+        now = time.time()
+        self.live([(0, 400, 2048, 4.0, 0, 0), (1, 300, 1024, 4.0, 0, 0), (2, 200, 512, 4.0, 0, 0),
+                   (3, 100, 512, 4.0, 0, 0), (None, 30, 2048, 0.1, 0, 0)], now)
+        self.assertEqual(self.svc.metrics()["conc_stats"], {"4": {"avg": 250.0, "max": 250.0, "n": 1}})
+
+    def test_the_live_line_total_counts_every_generating_request(self):
+        """The line's total sums every generating request, the slotless one included; only conc_stats is bounded
+        to the requests the engine decodes."""
+        now = time.time()
+        line = self.live([(0, 400, 2048, 4.0, 0, 0), (1, 300, 1024, 4.0, 0, 0), (2, 200, 512, 4.0, 0, 0),
+                          (3, 100, 512, 4.0, 0, 0), (None, 900, 2048, 4.0, 0, 0)], now)
+        self.assertIn("total 475t/s", line)        # 100+75+50+25 decoding, plus the slotless row's 225
+        self.assertEqual(self.svc.metrics()["conc_stats"], {"4": {"avg": 250.0, "max": 250.0, "n": 1}})
 
     def test_concurrency_stats_reset_with_the_engine(self):
         """The scaling figures are facts about the engine that produced them: a restarted engine starts its own."""
