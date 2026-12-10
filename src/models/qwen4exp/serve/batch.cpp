@@ -143,11 +143,21 @@ bool Engine::round_begin(int running, std::string& e) {
         ba_ms += std::chrono::duration<double, std::milli>(Clock::now() - ta).count();
         if (ba_win % 2000 == 0 && ba_win > 0) {   // the swap rate and the hit rate over the last 2000 windows
             const int64_t h = drive.d.cache_hits, m = drive.d.multi_misses;
+            // the digest: what the slots back and the caches hold now; the figures are per window, so the idle
+            // gaps between them are not in it
+            std::string backed;
+            if (!bslot_ss.empty())
+                for (size_t b = 0; b < bslot_ss[0].size(); ++b) {
+                    if (b) backed += ",";
+                    backed += std::to_string(basalt::core::session_kv_cells(*bslot_ss[0][b]));
+                }
             basalt::log::info("basalt batch adapt", "window %lld: %lld swaps in %lld rounds, VRAM hits %.2f and CPU "
-                                 "experts %.2f per layer-window, %lld rounds ranked during the drafts", (long long) ba_win,
+                                 "experts %.2f per layer-window, %lld rounds ranked during the drafts; KV cells backed "
+                                 "per slot [%s], expert cache %lld slots, peer %lld", (long long) ba_win,
                          (long long) (ba_swaps - ba_swaps_l), (long long) (ba_rounds - ba_rounds_l),
                          (double) (h - ba_h_l) / (2000.0 * g.n_layers), (double) (m - ba_m_l) / (2000.0 * g.n_layers),
-                         (long long) (ba_ahead - ba_ahead_l));
+                         (long long) (ba_ahead - ba_ahead_l), backed.c_str(), (long long) xcache.slots(),
+                         (long long) peer.cache().slots());
             ba_swaps_l = ba_swaps; ba_rounds_l = ba_rounds; ba_h_l = h; ba_m_l = m; ba_ahead_l = ba_ahead;
         }
     } else if (multi_gpu && !drive.d.usage.empty() && o.adapt_every > 0) {
