@@ -530,6 +530,7 @@ class ProcessEngine:
         if self.info.get("engine"):
             self.info["version"] = str(self.info["engine"])
         self.ended = False                              # READY: alive from here
+        self._last_end = None                           # the previous ending is spent once the new engine is up
         # stdout is pumped on a thread so requests can wait with a timeout
         self.lines: queue.Queue = queue.Queue()
         self.prompt_q: queue.Queue = queue.Queue()      # the engine's answers to held prompts
@@ -720,6 +721,10 @@ class ProcessEngine:
         """What is known of why the engine ended: its exit code or signal and its last error line, never a guess."""
         if getattr(self, "silent_note", None):          # the server ended it
             return self.silent_note
+        if getattr(self, "loading", False) or getattr(self, "starting", False):
+            last = getattr(self, "_last_end", None)     # a reload in flight: the last engine's ending, not the new child's
+            if last:
+                return last
         tail = ""
         try:
             with open(self.log_path, "rb") as f:
@@ -767,6 +772,17 @@ class ProcessEngine:
         proc = self.proc                                 # read once: restart()/close() may clear it
         return proc is not None and not getattr(self, "ended", False) and proc.poll() is None
 
+    def _wait_for_restart(self, cancel) -> bool:
+        """A request arriving while a reload is in flight waits for it instead of failing: True once the engine is
+        alive again, False when the client went away.  The 0.5 s waits re-check the flags, so a missed notify_all
+        cannot park the thread; the restart's own budget bounds the wait."""
+        while getattr(self, "loading", False) or getattr(self, "starting", False):
+            if cancel.is_set():
+                return False
+            with self.slot_cv:
+                self.slot_cv.wait(timeout=0.5)
+        return self.alive()
+
     def exit_code(self):
         if self.proc is None:
             return None
@@ -813,6 +829,7 @@ class ProcessEngine:
             self.starting = True                 # prepare() answers 503 meanwhile
         self.loading, self.load_status = True, {}
         try:
+            self.reap()   # the dying child's exit status survives its close, for the reload's death notes
             self.close()
             for i in range(tries):
                 # not alive until READY, so no request sees a half-started engine; __init__ clears `ended`
@@ -1535,6 +1552,8 @@ class ProcessEngine:
         to a much shorter waiting one (BYIELD). An early-leaving consumer is STOPped/BSTOPped and drained. The prompt
         goes to the engine once, as a text it tokenizes or as ids, and every run of the request names it by handle."""
         if not self.alive():
+            self._wait_for_restart(cancel)      # a reload in flight: wait for it instead of failing the request
+        if not self.alive():
             raise EngineDied("the engine is unavailable; this request was not sent")
         self.progress = None
         self._reset_read()
@@ -2176,6 +2195,8 @@ class ProcessEngine:
 
     def _generate_once(self, ids, max_new, sampling, cancel, embeddings, session, stop_soon, pin_session):
         if not self.alive():
+            self._wait_for_restart(cancel)      # a reload in flight: wait for it instead of failing the request
+        if not self.alive():
             raise EngineDied("the engine is unavailable; this request was not sent")
         text = ids if isinstance(ids, PromptText) else None
         if text is not None and (embeddings or not self.info.get("text_prompt")):
@@ -2416,6 +2437,10 @@ class ProcessEngine:
                         except (OSError, ValueError):
                             pass
                 self.log = None
+                try:
+                    self._last_end = self.death_note()     # the honest ending, before the close clears the child
+                except Exception:                          # best-effort: a proc that cannot be polled keeps no note
+                    pass
                 with self.slot_cv:
                     self.proc = None
                     self.ended = True
