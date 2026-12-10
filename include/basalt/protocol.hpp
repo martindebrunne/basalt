@@ -55,11 +55,15 @@ inline std::string context_kv_room_line(long long prompt, const std::string& why
            " tokens) exceeds the context the KV pool has room for (" + why + ")\n";
 }
 
-/// `CONV parked=N bytes=N evictions=N refused=N[ restored=N restored_ms=X]`: the conversation cache's RAM tier and the
-/// parkings RAM admission refused since startup, after a park, a refusal or (with `restored` >= 0, the tokens a request
-/// got back and the ms it took) a restore.
+/// `CONV parked=N bytes=N evictions=N refused=N[ restored=N restored_ms=X][ disk=N disk_bytes=N]
+/// [ restores_ram=N restores_disk=N]`: the conversation cache's RAM tier and the parkings RAM admission refused since
+/// startup, after a park, a refusal or (with `restored` >= 0, the tokens a request got back and the ms it took) a
+/// restore; `disk`/`disk_bytes` the conversations the disk tier holds now and their bytes (-1: no disk tier);
+/// `restores_ram`/`restores_disk` the restores served from each tier since startup.
 inline std::string conversation_line(size_t parked, size_t bytes, size_t evictions, uint64_t refused,
-                                     long long restored = -1, double restored_ms = 0) {
+                                     long long restored = -1, double restored_ms = 0, long long disk = -1,
+                                     long long disk_bytes = -1, long long restores_ram = -1,
+                                     long long restores_disk = -1) {
     std::string l = "CONV parked=" + std::to_string(parked) + " bytes=" + std::to_string(bytes) +
                     " evictions=" + std::to_string(evictions) + " refused=" + std::to_string(refused);
     if (restored >= 0) {
@@ -67,6 +71,9 @@ inline std::string conversation_line(size_t parked, size_t bytes, size_t evictio
         std::snprintf(ms, sizeof ms, "%.1f", restored_ms);
         l += " restored=" + std::to_string(restored) + " restored_ms=" + ms;
     }
+    if (disk >= 0) l += " disk=" + std::to_string(disk) + " disk_bytes=" + std::to_string(disk_bytes);
+    if (restores_ram >= 0)
+        l += " restores_ram=" + std::to_string(restores_ram) + " restores_disk=" + std::to_string(restores_disk);
     return l + "\n";
 }
 

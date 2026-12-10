@@ -104,9 +104,14 @@ void last_look_dump(const char* why) {
 void Runtime::report_conversations(long long restored, double restored_ms) {
     if (!conversations) return;
     report_park_pool();
+    const auto st = disk.stats();
     basalt::protocol::emit_text(basalt::protocol::conversation_line(conversations->size(), conversations->bytes(),
                                                                     conversations->evictions(), parking_refusals.total(),
-                                                                    restored, restored_ms));
+                                                                    restored, restored_ms,
+                                                                    disk.enabled() ? (long long) st.files : -1,
+                                                                    disk.enabled() ? (long long) st.bytes : -1,
+                                                                    (long long) restores_ram_,
+                                                                    (long long) restores_disk_));
 }
 
 bool Runtime::capture_admit(uint64_t need, uint64_t floor, basalt::core::Admission* verdict) {
