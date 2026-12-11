@@ -36,16 +36,48 @@ bool QfnEngine::sync_event(cudaEvent_t ev, const char* what) {
         const int32_t s = host_res[k];
         if (s >= 0 && dev_slot((int32_t) (k / g.n_expert), s) == nullptr) ++gone;
     }
+    // d_res is the device mirror of host_res that the windows read (vh.d_res).  The fault's latch is drained first —
+    // it is already logged above — so the copy's own return is checked on its own; a failed readback names itself
+    // rather than counting fictitious zeros.
+    std::string dres;
+    if (d_res == nullptr) {
+        dres = "d_res none";
+    } else {
+        const basalt::core::OnDevice on0(home_dev());
+        (void) cudaGetLastError();
+        std::vector<int32_t> d(host_res.size());
+        const cudaError_t ce = cudaMemcpy(d.data(), d_res, host_res.size() * sizeof(int32_t), cudaMemcpyDeviceToHost);
+        if (ce != cudaSuccess) {
+            dres = std::string("d_res readback: ") + cudaGetErrorString(ce);
+        } else {
+            size_t d_gone = 0, d_stale = 0;
+            for (size_t i = 0; i < d.size(); ++i) {
+                if (d[i] >= 0 && dev_slot((int32_t) (i / g.n_expert), d[i]) == nullptr) ++d_gone;
+                if (d[i] != host_res[i]) ++d_stale;
+            }
+            dres = "d_res gone homes=" + std::to_string(d_gone) + ", stale=" + std::to_string(d_stale);
+        }
+    }
+    // KV cells backed per slot, as the batch digest reports them: 0 on the preempted slot is expected; 0 on a
+    // DECODING slot is the signal that its KV left VRAM under a window.
+    std::string kv;
+    if (!bslot_ss.empty()) {
+        for (size_t b = 0; b < bslot_ss[0].size(); ++b) {
+            if (b) kv += ",";
+            kv += std::to_string(basalt::core::session_kv_cells(*bslot_ss[0][b]));
+        }
+    }
     basalt::log::error("basalt serve",
                        "%s fault context: %zu swap(s) in flight [%s]; xq_swapped=%lld xq_noplace=%lld "
                        "ba_swaps=%lld ba_rounds=%lld kv_moves=%lld vram_evicted=%zu; "
                        "expert cache %lld of %lld slots, %lld MiB mapped, planned at %lld; "
-                       "host_res gone homes=%zu; residency_pending=%d; xq_stage=%d",
+                       "host_res gone homes=%zu; %s; residency_pending=%d; xq_stage=%d; "
+                       "KV cells backed per slot [%s]",
                        what, xq.size(), swaps.c_str(), (long long) xq_swapped, (long long) xq_noplace,
                        (long long) ba_swaps, (long long) ba_rounds, (long long) kv_moves,
                        vram_evicted.size(), (long long) xcache.slots(), (long long) xcache.full_slots(),
                        (long long) (xcache.mapped_bytes() >> 20), (long long) xq_plan_slots_,
-                       gone, (int) loan_return_.residency_pending, xq_stage);
+                       gone, dres.c_str(), (int) loan_return_.residency_pending, xq_stage, kv.c_str());
     return false;
 }
 

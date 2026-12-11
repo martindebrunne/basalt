@@ -324,6 +324,10 @@ bool QfnEngine::cache_regrow_side(const KvSide& sd, std::string& e) {
         const basalt::core::OnDevice on0(home_dev());
         res_upload();
         relend();
+        if (!basalt::core::cuda_checkpoint("the cache regrew and refilled")) {
+            e = "elastic KV: the cache regrew and refilled: the device reported an error";
+            return false;
+        }
     }
     return true;
 }
