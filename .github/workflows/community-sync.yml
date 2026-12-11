@@ -41,4 +41,5 @@ jobs:
         run: python3 tools/community_sync.py docs/community
       - name: Note the absent credentials
         if: env.R2_ACCESS_KEY_ID == '' || env.R2_SECRET_ACCESS_KEY == '' || env.CLOUDFLARE_ACCOUNT_ID == ''
-        run: echo "no R2 credentials here: the snapshot stays the one upstream wrote, and main stays green without them"
+        run: >
+          echo "no R2 credentials here: the snapshot stays the one upstream wrote, and main stays green without them"
