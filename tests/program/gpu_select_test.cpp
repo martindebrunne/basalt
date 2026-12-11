@@ -199,6 +199,10 @@ int main() {
         two.mode = GpuMode::Peer;
         CHECK_STR(check_gpu_modes(two, "Hy4-flash", hy4, ada), "gpu-mode peer: GPU 1 (RTX 4060 Ti) is sm_89; Hy4-flash runs peer on " + kOurs + " cards");
         CHECK_STR(check_gpu_modes(two, "Qwen3.8-Flash-Next", GpuModes{4, 8, 0, true}, ada), "");
+        // an sm_86 peer (a -DPEER_AMPERE=ON build) is refused by the same models
+        const std::vector<GpuCard> ampere = {card(0, "RTX 5090", 12, kOursMinor, 1792, 32), card(1, "RTX 3090", 8, 6, 936, 24)};
+        CHECK_STR(check_gpu_modes(two, "Hy4-flash", hy4, ampere), "gpu-mode peer: GPU 1 (RTX 3090) is sm_86; Hy4-flash runs peer on " + kOurs + " cards");
+        CHECK_STR(check_gpu_modes(two, "Qwen3.8-Flash-Next", GpuModes{4, 8, 0, true}, ampere), "");
     }
     // The same cards with the slower one first.
     {

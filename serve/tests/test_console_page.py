@@ -351,7 +351,7 @@ vm.runInNewContext(fs.readFileSync(process.argv.slice(2).find(p => p.endsWith("a
   out.unloadDuringSwap = BTBar.unloadView(parkedAndActive, loading);
   const handlers = {}, hdr = { innerHTML: "", addEventListener(k, f) { handlers[k] = f; }, contains: () => false, querySelector: () => null, querySelectorAll: () => [] };
   const click = dataset => handlers.click({ target: { closest: () => ({ dataset, getAttribute: () => null, disabled: false }), }, });
-  const rowsOf = h => [...h.matchAll(/<button type="button" class="[^"]*" role="menuitemradio" aria-checked="(\\w+)" data-k="[^"]*" data-model="(\\w+)"( disabled)?[^>]*><span class="tx"><span>\\w+<\\/span><small>([^<]*)<\\/small>/g)]
+  const rowsOf = h => [...h.matchAll(/<button type="button" class="[^"]*" data-s="\\w+" role="menuitemradio" aria-checked="(\\w+)" data-k="[^"]*" data-model="(\\w+)"( disabled)? title="[^"]*" aria-label="\\w+, ([^"]*)">/g)]
     .map(m => ({ id: m[2], checked: m[1], disabled: !!m[3], word: m[4] }));
   BTBar.init(hdr, "console");
   BTBar.update({ live: idle, engine: { model: "B" }, models: parkedAndActive });
@@ -696,8 +696,8 @@ class PerformanceTab(unittest.TestCase):
 
     def test_the_perf_pane_exists(self):
         self.assertIn('id="p-perf"', (ROOT / "serve" / "web" / "index.html").read_text(encoding="utf-8"))
-        self.assertIn('const TABS = ["req", "perf", "slots", "hw", "logs"]', APP_JS)
-        self.assertIn(".rq.rq-list", APP_CSS)
+        self.assertIn('const TABS = ["req", "perf", "stats", "slots", "hw", "logs"]', APP_JS)
+        self.assertIn(".perf {", APP_CSS)
         self.assertIn(".perf { height: 100%;", APP_CSS)
         self.assertIn(".perf .cap", APP_CSS)
 
@@ -765,7 +765,7 @@ process.stdout.write(JSON.stringify(ctx.out));
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         o = json.loads(r.stdout)
-        self.assertEqual((o["tab"], o["tabs"]), ("perf", ["req", "perf", "slots", "hw", "logs"]))
+        self.assertEqual((o["tab"], o["tabs"]), ("perf", ["req", "perf", "stats", "slots", "hw", "logs"]))
         self.assertIn("Throughput by concurrency", o["perf"])
         self.assertIn("<td>4 ★</td>", o["perf"])                       # the highest total carries the star
         self.assertIn("<td>1</td>", o["perf"])
@@ -782,6 +782,6 @@ process.stdout.write(JSON.stringify(ctx.out));
         self.assertIn('3.0 <span class="u">tok/s</span>', o["perf"])           # Average decode: 6 timed tokens over 2 s
         self.assertIn('2 <span class="u">tok/s</span>', o["perf"])             # Average read: 4 timed tokens over 2 s
         self.assertNotIn("Throughput by concurrency", o["perfEmpty"])  # no bucket: the pane stays empty
-        self.assertIn("rq rq-list", o["req"])
+        self.assertIn("rq-side chart", o["req"])   # the chart stays beside the request list; the aggregates live in Performance
         self.assertIn("rq-main", o["req"])
         self.assertIn("rq-side", o["req"])
