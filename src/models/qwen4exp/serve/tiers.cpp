@@ -12,23 +12,40 @@ bool QfnEngine::sync_event(cudaEvent_t ev, const char* what) {
     const cudaError_t e = cudaEventSynchronize(ev);
     if (e == cudaSuccess) return true;
     basalt::log::error("basalt serve", "%s: %s", what, cudaGetErrorString(e));
+    // The cache owning the layer's rows, as adapt() resolves it: nullptr once the cache shrank under a plan.
+    const auto dev_slot = [&](int32_t layer, int32_t slot) -> uint8_t* {
+        const int stn = multi_gpu ? stage_of(layer) : 0;
+        GpuStage* gs = stn > 0 ? stages[(size_t) stn - 1].get() : nullptr;
+        return gs ? gs->cache.device_slot(slot) : xcache.device_slot(slot);
+    };
     std::string swaps;
     for (size_t i = 0; i < xq.size() && i < 16; ++i) {
         const XSwap& x = xq[i];
         if (i) swaps += "; ";
         swaps += "layer " + std::to_string(x.layer) + " in " + std::to_string(x.in) + " out " +
                  std::to_string(x.out) + " slot " + std::to_string(x.slot) +
-                 (x.xchg ? " xchg" : "") + (x.p2p ? " p2p" : "");
+                 (dev_slot(x.layer, x.slot) == nullptr ? " GONE" : "") +
+                 (x.xchg ? " xchg" : "") + (x.p2p ? " p2p" : "") + (x.promo ? " promo" : "");
     }
     if (xq.size() > 16) swaps += "; ...";
+    // Homes the host table claims that no cache maps any more: d_res carries them to the kernels at the last
+    // res_upload, so a kernel reading one faults.  The scan reads host_res and the caches' tables lock-free —
+    // the batch and KV threads write them meanwhile; benign on the failure path only.
+    size_t gone = 0;
+    for (size_t k = 0; k < host_res.size(); ++k) {
+        const int32_t s = host_res[k];
+        if (s >= 0 && dev_slot((int32_t) (k / g.n_expert), s) == nullptr) ++gone;
+    }
     basalt::log::error("basalt serve",
                        "%s fault context: %zu swap(s) in flight [%s]; xq_swapped=%lld xq_noplace=%lld "
                        "ba_swaps=%lld ba_rounds=%lld kv_moves=%lld vram_evicted=%zu; "
-                       "expert cache %lld of %lld slots, %lld MiB mapped",
+                       "expert cache %lld of %lld slots, %lld MiB mapped, planned at %lld; "
+                       "host_res gone homes=%zu; residency_pending=%d; xq_stage=%d",
                        what, xq.size(), swaps.c_str(), (long long) xq_swapped, (long long) xq_noplace,
                        (long long) ba_swaps, (long long) ba_rounds, (long long) kv_moves,
                        vram_evicted.size(), (long long) xcache.slots(), (long long) xcache.full_slots(),
-                       (long long) (xcache.mapped_bytes() >> 20));
+                       (long long) (xcache.mapped_bytes() >> 20), (long long) xq_plan_slots_,
+                       gone, (int) loan_return_.residency_pending, xq_stage);
     return false;
 }
 
@@ -354,6 +371,7 @@ bool QfnEngine::xq_round() {
     ahead_ready_ = false;
     const auto& swaps = ranked_swaps_;
     xq.clear();
+    xq_plan_slots_ = xcache.slots();
     size_t n_noplace = 0;
     const auto& lay = basalt::kernels::cpu::expert_layout();
     if (peer_excl) {
@@ -412,6 +430,7 @@ bool QfnEngine::xq_round() {
         for (const XSwap& x : xq)
             if (x.xchg) src.spare_return(x.lout, x.off);
         xq.clear();
+        xq_plan_slots_ = 0;   // no round in flight now: a later dump must not name the cancelled round's boundary
     };
     const size_t n_base = std::min(swaps.size(), base);
     for (size_t i = 0; i < n_base; ++i)

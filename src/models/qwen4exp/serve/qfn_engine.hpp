@@ -321,6 +321,7 @@ private:
     bool peer_excl{};
     bool xq_across{};
     std::vector<XSwap> xq{};
+    int64_t xq_plan_slots_{};   // the cache boundary when the round in flight was planned; the fault dump names it against the boundary at the fault
     int xq_stage{};
     bool xq_saturated{};
     // since the start: the swaps the rounds queued, and those a round left for a later one (no free RAM place)
