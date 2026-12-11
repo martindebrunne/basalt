@@ -519,7 +519,7 @@ private:
     void kv_ceiling_note();
     bool move_routed_below(int64_t first, const char* why, std::string& e,
                            const std::vector<serve_loans::LentEntry>* lent_out = nullptr);
-    bool kv_drain(std::string& e);
+    bool kv_drain(std::string& e, bool loans_home = true);
     /// The device the batch windows of a card with host-planned experts take at the start (see warm_host_planned_graphs).
     static constexpr uint64_t kHostPlannedWarmBytes = 64ull << 20;
     void warm_host_planned_graphs();

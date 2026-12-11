@@ -241,13 +241,14 @@ bool QfnEngine::move_routed_below(int64_t first, const char* why, std::string& e
     return true;
 }
 
-bool QfnEngine::kv_drain(std::string& e) {
+bool QfnEngine::kv_drain(std::string& e, bool loans_home) {
     const basalt::core::OnDevice on0(home_dev());   // (the callers may be on a stage's device: this drain is CUDA0's)
     if (!ver.wait_commit(e) || !finish_loan_return(true, e)) return false;
     apply_pending(true);
     if (!xq_drain()) { e = "elastic KV: an adaptive swap failed"; return false; }
-    for (const PfPart& p : pf_parts)
-        if (!p.lent.empty()) { e = "elastic KV: a prompt's loan is still out"; return false; }
+    if (loans_home)   // the tail-movers need a prompt's loan home; a KV remap maps the session's own cells
+        for (const PfPart& p : pf_parts)
+            if (!p.lent.empty()) { e = "elastic KV: a prompt's loan is still out"; return false; }
     if (cudaDeviceSynchronize() != cudaSuccess) {
         e = std::string("elastic KV: ") + cudaGetErrorString(cudaGetLastError());
         return false;
@@ -498,8 +499,23 @@ bool QfnEngine::kv_fit_side(const KvSide& sd, basalt::core::SessionState& s, int
             return false;
         };
         if (add <= std::max<int64_t>(0, room) && !driver_oom) {
+            // The remap must not land beside the adaptive round's copies: drain first when one is in flight
+            // (the union mirrors room_take's guard, qfn_slots.cpp:164; `pending` is left out — it holds
+            // admissions already landed, which the drain empties via apply_pending, kv.cpp:247; room_take
+            // itself gates pending only on splits, qfn_slots.cpp:159).  A prompt's loan out between its parts
+            // holds cache slots for the prompt's experts, not the session's KV cells, and room_take waits on
+            // it only for a split's regrow (qfn_slots.cpp:161-163), so the drain skips its loan check.
+            if (!drained && (xq_stage != 0 || ba_job || xq_unsettled)) {
+                if (!kv_drain(e, false)) return false;   // no drained flag: a failed map then takes the shrink path's own full drain
+            }
             if (basalt::core::session_kv_map(s, cells, e)) {
                 kv_mapped_at = std::chrono::steady_clock::now();
+                // The map syncs itself on success (kv_arena.cpp:138), so this lands on an idle device; it names
+                // the remap if the fault still surfaces here rather than at the next round's sync.
+                if (!basalt::core::cuda_checkpoint("the KV cells mapped")) {
+                    e = "elastic KV: the KV cells mapped: the device reported an error";
+                    return false;
+                }
                 break;
             }
             if (!shrink || !xc.segmented() || e.rfind(basalt::core::kKvNoVram, 0) != 0) {
