@@ -30,7 +30,7 @@ let active = false;    // shown: the only time anything here draws or runs
 /* ---- fields the page draws once the server sends them. Each is read only through ahead(); until it arrives, its panel is
    hidden or shows what the server sends now, never a made-up figure. Keyed by where the field lives. ---- */
 const PENDING = {
-  hardware: [],            // nothing waits on the server in this scope yet
+  hardware: ["ram_bw_gbs"],                              // RAM bandwidth, measured while serving
 };
 const ahead = (o, k) => o == null ? undefined : o[k];
 
@@ -749,7 +749,7 @@ function concurrencyPane(cs) {
       + `<td class="r">${num(c.max) ? c.max.toFixed(0) : "-"}</td><td class="r">${fmt(c.n)}</td></tr>`;
   }).join("");
   return `<h3>${esc(BTI18N.t('perf.title'))}</h3>`
-    + `<p class="cap">${esc(BTI18N.t('perf.maxTotalCap', { max: num(cs[peakK].max) ? cs[peakK].max.toFixed(0) : "-" }))}</p>`
+    + `<p class="cap">${BTI18N.t('perf.maxTotalCap', { max: num(cs[peakK].max) ? `<b>${cs[peakK].max.toFixed(0)} t/s</b>` : "-" })}</p>`
     + `<table class="mini"><thead><tr><th>${esc(BTI18N.t('perf.atOnce'))}</th>`
     + `<th class="r">${esc(BTI18N.t('perf.avgTotal'))}</th><th class="r">${esc(BTI18N.t('perf.avgEach'))}</th><th class="r">${esc(BTI18N.t('perf.peakTs'))}</th><th class="r">${esc(BTI18N.t('perf.samples'))}</th></tr></thead><tbody>${rows}</tbody></table>`
     + `<p class="cap">${esc(BTI18N.t('perf.cap'))}</p>`;
@@ -840,7 +840,7 @@ function drawHw(hw, st, hist, eng) {
     : G.length > 4 ? `<div class="gtab">${sbTable(G, G.map(g => H[g.index] || {}), title)}</div>`
     : G.length <= 2 ? `<div class="gpus rich n${G.length}">${G.map(g => gpuRich(g, H[g.index] || {}, title(g), G.length === 1 ? "one" : "two")).join("")}</div>`
     : `<div class="gpus n${G.length}">${G.map(g => sbGpu(g, H[g.index] || {}, title(g), named[g.index], gpuFoot(g))).join("")}</div>`;
-  const R = hw.ram_parts, T = hw.ram_total || 1, dh = hw.disk_hist, commit = eng.commit;
+  const R = hw.ram_parts, T = hw.ram_total || 1, dh = hw.disk_hist, bw = ahead(hw, "ram_bw_gbs"), commit = eng.commit;
   const ccd = (hw.cpu_ccd || []).map((v, i) => `<div class="ccd"><span>CCD ${i}</span>${bar(num(v) ? v / 100 : 0)}<b>${num(v) ? `${Math.round(v)}%` : "-"}</b></div>`).join("");
   const ram = R ? labelledBar([[esc(BTI18N.t('hardware.experts')), "var(--t-cpu)", R.experts], [esc(BTI18N.t('hardware.other')), "var(--raised)", R.other],
     [esc(BTI18N.t('hardware.available')), "var(--basalt-800)", T - hw.ram_used]], T, 340) : bar(num(hw.ram_total) ? hw.ram_used / T : 0);

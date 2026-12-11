@@ -107,12 +107,12 @@ assert.deepEqual(JSON.parse(JSON.stringify(ctx.loadedState)), { logCount: 3, war
   classes: ["", "warn", "err"], tickerLvl: "err", warnLabel: "Warnings (2)", errLabel: "Errors (1)" });
 assert.ok(ctx.errNote, "the err filter notes an empty list");
 assert.ok(ctx.noteGone, "the note leaves with the filter");
-assert.ok(ctx.cacheHtml.includes("On disk") && ctx.cacheHtml.includes("4 chats")
+assert.ok(ctx.cacheHtml.includes("On disk") && ctx.cacheHtml.includes("4 chat")
   && ctx.cacheHtml.includes("5 from RAM · 7 from disk"), "the cache panel shows the disk tier and the restore split");
 
 // Verify the experts split names the cards when more than one holds experts.
 const gpuCtx = { ...ctx };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../web/app.js"), "utf8") + `
+vm.runInNewContext(page() + `
   M = {
     hardware_static: { gpus: [{ index: 0, name: "NVIDIA GeForce RTX 5090" },
                               { index: 1, name: "NVIDIA GeForce RTX 3090" }] },

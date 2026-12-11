@@ -91,7 +91,7 @@ window.BASALT_LOCALES.en = {
   "perf.peak": "Peak",
   "perf.samples": "Samples",
   "perf.bestCap": "Best = the fastest single request since the engine last loaded (a max, not an average).",
-  "perf.maxTotalCap": "Max total decode: {max} t/s (a max over every concurrency), the best single 2 s poll of the summed decode rate, one request alone or several added together, over the totals window.",
+  "perf.maxTotalCap": "Max total decode: {max} (a max over every concurrency), the best single 2 s poll of the summed decode rate, one request alone or several added together, over the totals window.",
   "perf.avgTotal": "Avg total t/s",
   "perf.avgEach": "Avg each t/s",
   "perf.peakTs": "Peak t/s",

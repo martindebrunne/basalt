@@ -91,7 +91,7 @@ window.BASALT_LOCALES.es = {
   "perf.peak": "Pico",
   "perf.samples": "Muestras",
   "perf.bestCap": "Best = la request la más rápida desde la última carga del motor (un máx, no un promedio).",
-  "perf.maxTotalCap": "Decodificación total máxima: {max} t/s (un máx sobre toda concurrencia), el mejor poll de 2 s de la tasa sumada, una request sola o varias sumadas, sobre la ventana de totales.",
+  "perf.maxTotalCap": "Decodificación total máxima: {max} (un máx sobre toda concurrencia), el mejor poll de 2 s de la tasa sumada, una request sola o varias sumadas, sobre la ventana de totales.",
   "perf.avgTotal": "Total t/s med",
   "perf.avgEach": "Cada t/s med",
   "perf.peakTs": "Pic t/s",

@@ -91,7 +91,7 @@ window.BASALT_LOCALES.zh = {
   "perf.peak": "峰值",
   "perf.samples": "样本",
   "perf.bestCap": "最佳 = 引擎上次加载以来最快的一条请求（是最大值，不是平均值）。",
-  "perf.maxTotalCap": "总解码峰值：{max} t/s（所有并发中的最大值），解码速率总和的最佳单次 2 秒采样，单条请求或几条相加，zai tong ji chuang kou fan wei nei。",
+  "perf.maxTotalCap": "Zong jie ma feng zhi: {max} (suo you jing zheng du zhong de zui da zhi), jie ma su lv zong he de zui jia liang ci 2 miao cai yang, yi tiao qing qiu huo ji tiao xiang jia, zai tong ji chuang kou fan wei nei.",
   "perf.avgTotal": "平均总计 t/s",
   "perf.avgEach": "平均每条 t/s",
   "perf.peakTs": "峰值 t/s",
