@@ -1,0 +1,78 @@
+name: windows-x64
+
+# The fork's own build: one windows-x64 archive from a branch, with the Ampere peer kernels on (-DPEER_AMPERE=ON),
+# for testing on a machine whose second card is older than Blackwell. Not a release: no tag, no Discord; the
+# artifact stays in Actions for seven days. The cpu tests run where the build is (windows-2022); the server and
+# web tests belong to the upstream ci.yml, which runs them on ubuntu for every push to main — what this workflow
+# adds is the one thing ci.yml does not: a windows-x64 build of the peer kernels.
+on:
+  workflow_dispatch:
+  push:
+    branches: [peer-ampere-windows, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-x64-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CUDA_VERSION: "13.0.2"
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/toolchain
+        with:
+          cuda-version: ${{ env.CUDA_VERSION }}
+          cache-key: windows-2022
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DBUILD_TESTING=ON
+          -DBASALT_MODELS=qwen4exp
+          -DPEER_AMPERE=ON
+          -DCMAKE_CUDA_ARCHITECTURES=120
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
+
+      - name: Build
+        run: cmake --build build -j "$(nproc)"
+
+      - name: CPU tests
+        run: |
+          mkdir -p build/tmp
+          export TEMP="$PWD/build/tmp" TMP="$PWD/build/tmp" TMPDIR="$PWD/build/tmp"
+          ctest --test-dir build -L cpu -LE avx512 -j 4 --output-on-failure --timeout 300
+
+      - name: Package
+        # the version comes from CMakeLists, not from git: this fork carries no tags at all, and describe's
+        # -N-gSHA suffix would fail package_release' tag form anyway
+        run: >
+          python tools/package_release.py
+          --tag "v$(sed -n 's/^project(basalt VERSION \([0-9.]*\).*$/\1/p' CMakeLists.txt)"
+          --platform windows-x64 --out dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-windows-x64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7

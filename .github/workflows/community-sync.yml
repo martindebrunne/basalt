@@ -25,13 +25,21 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # The credentials live on upstream's repo; a fork without them keeps main green instead of red: the snapshot it
+    # would write is upstream's anyway. The script still exits 2 on missing settings; the gate below keeps that exit
+    # from failing the job.
+    env:
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Write the R2 snapshot
-        env:
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        if: env.R2_ACCESS_KEY_ID != '' && env.R2_SECRET_ACCESS_KEY != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
         run: python3 tools/community_sync.py docs/community
+      - name: Note the absent credentials
+        if: env.R2_ACCESS_KEY_ID == '' || env.R2_SECRET_ACCESS_KEY == '' || env.CLOUDFLARE_ACCOUNT_ID == ''
+        run: >
+          echo "no R2 credentials here: the snapshot stays the one upstream wrote, and main stays green without them"
