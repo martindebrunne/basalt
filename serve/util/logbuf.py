@@ -56,11 +56,15 @@ class LogBuffer:
             if reset:
                 after = None
             dropped = after is not None and bool(self.lines) and after < self.lines[0]["id"] - 1
+            ring = {"first_t": self.lines[0]["t"] if self.lines else None,     # the ring's own span, intrinsic (no client cursor):
+                    "last_t": self.lines[-1]["t"] if self.lines else None,     # what the bounded buffer holds, and what it lost since start
+                    "count": len(self.lines), "capacity": self.lines.maxlen,
+                    "dropped": self.last - len(self.lines)}
             lines = list(self.lines)
             lines = lines[-limit:] if after is None else [x for x in lines if x["id"] > after][:limit]
             return {"lines": [dict(x) for x in lines], "last": self.last,
                     "next": lines[-1]["id"] if lines else self.last,
-                    "instance_id": self.instance_id, "reset": reset, "dropped": dropped}
+                    "instance_id": self.instance_id, "reset": reset, "dropped": dropped, "ring": ring}
 
 
 class TeeStream:

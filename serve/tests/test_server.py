@@ -1702,6 +1702,7 @@ class StartFailureLog(unittest.TestCase):
         svc.engine, svc.vision, svc.before_load, svc.min_free_vram_mib = eng, None, None, 0
         svc.vram_reserve = None
         svc.stopping = threading.Event()
+        svc.engine_ready_at = None
         out = io.StringIO()
         with mock.patch.object(Service, "loaded", lambda self: False), \
                 mock.patch.object(Service, "_vision_down", lambda self: False), \
@@ -1710,6 +1711,7 @@ class StartFailureLog(unittest.TestCase):
                 svc.ensure_loaded()
         self.assertIn("[server] error: no room", out.getvalue())
         self.assertIn("[server] engine log: /x/engine.log", out.getvalue())
+        self.assertIsNone(svc.engine_ready_at)                 # only a success stamps it
 
 
     def test_the_engines_own_error_is_the_message(self):
@@ -1830,7 +1832,7 @@ class LoadProgress(unittest.TestCase):
     def test_one_bar_for_the_whole_model(self):
         from serve.engine.progress import LoadBars
         out = Tty()
-        bars = LoadBars(out, gpus=[2, 3])
+        bars = LoadBars(out)
         bars.update("weights", 1 << 30, 0)                              # no total yet: a count
         self.assertEqual(out.getvalue().splitlines()[-1].split("\x1b[2K")[-1], "[server] loading model weights    1.0 GiB")
         bars.update("weights", 3 << 30, 4 << 30)
@@ -1847,15 +1849,15 @@ class LoadProgress(unittest.TestCase):
         self.assertIsNone(load_into("basalt load: into 5"))
         self.assertIsNone(load_into("basalt load: weights 1 2"))
         out = Tty()
-        bars = LoadBars(out, gpus=[2, 3])                               # CUDA ordinals 0, 1 are nvidia-smi 2, 3
+        bars = LoadBars(out)
         bars.set_total(4 << 30)
         bars.set_stages(["cuda0", "cuda1", "ram"])
         bars.set_into("cuda0")                                          # each card's share in turn, first
         bars.update("weights", 1 << 30, 4 << 30)
-        self.assertEqual(bars.lines(), ["[server] loading model weights: cuda2 [" + "=" * 6 + ">" + " " * 17 + "]   1.0/4.0 GiB"])
+        self.assertEqual(bars.lines(), ["[server] loading model weights: cuda0 [" + "=" * 6 + ">" + " " * 17 + "]   1.0/4.0 GiB"])
         bars.set_into("cuda1")
         bars.update("weights", 2 << 30, 4 << 30)
-        self.assertEqual(bars.lines(), ["[server] loading model weights: cuda3 [" + "=" * 12 + ">" + " " * 11 + "]   2.0/4.0 GiB"])
+        self.assertEqual(bars.lines(), ["[server] loading model weights: cuda1 [" + "=" * 12 + ">" + " " * 11 + "]   2.0/4.0 GiB"])
         bars.set_into("ram")                                            # then RAM, on the same bar, which stays put
         self.assertEqual(bars.lines(), ["[server] loading model weights: ram   [" + "=" * 12 + ">" + " " * 11 + "]   2.0/4.0 GiB"])
         self.assertTrue(out.getvalue().splitlines()[-1].endswith("ram   [" + "=" * 12 + ">" + " " * 11 + "]   2.0/4.0 GiB"))
@@ -1874,7 +1876,7 @@ class LoadProgress(unittest.TestCase):
         self.assertEqual(stages, ["cuda0", "cuda1", "cuda2", "cuda3", "ram"])
         self.assertEqual(load_stages("basalt load: stages cuda0, n-gram table, ram"), ["cuda0", "n-gram table", "ram"])
         self.assertIsNone(load_stages("basalt load: stages 5"))
-        bars = LoadBars(Tty(), gpus=[3, 10, 1, 0])                      # nvidia-smi numbers: cuda10 is the widest
+        bars = LoadBars(Tty())
         bars.set_total(10 << 30)
         bars.set_stages(stages)
         seen = []
@@ -1883,20 +1885,20 @@ class LoadProgress(unittest.TestCase):
             bars.update("weights", (2 * i + 1) << 30, 10 << 30)
             seen.append(bars.lines()[0])
         heads = [line.split(" [")[0] for line in seen]
-        self.assertEqual(heads, ["[server] loading model weights: cuda3 ", "[server] loading model weights: cuda10",
-                                 "[server] loading model weights: cuda1 ", "[server] loading model weights: cuda0 ",
-                                 "[server] loading model weights: ram   "])
+        self.assertEqual(heads, ["[server] loading model weights: cuda0", "[server] loading model weights: cuda1",
+                                 "[server] loading model weights: cuda2", "[server] loading model weights: cuda3",
+                                 "[server] loading model weights: ram  "])
         self.assertEqual(len({line.index("[", 9) for line in seen}), 1)   # the bar starts in one column throughout
         self.assertTrue(seen[-1].endswith("]   9.0/10.0 GiB"))
 
     G = 1 << 30
 
-    def _start(self, out, gpus, shares, overlap=False):
+    def _start(self, out, shares, overlap=False):
         """A start as the engine reads it out: the total, each destination's share at 0, then the cards in turn and
         RAM, each share line beside the weights line of its stage. `overlap`: RAM reads land during the card sweep.
         Returns the weights rows drawn per stage."""
         from serve.engine.progress import LoadBars
-        bars = LoadBars(out, gpus=gpus)
+        bars = LoadBars(out)
         total = sum(b for _, b in shares)
         bars.set_total(total)
         bars.update("weights", 0, total)
@@ -1921,7 +1923,7 @@ class LoadProgress(unittest.TestCase):
 
     def test_one_card_the_label_carries_the_stages_own_part_and_the_result_splits_the_total(self):
         out = Tty()
-        seen = self._start(out, [0], [("cuda0", int(12.5 * self.G)), ("ram", int(64.3 * self.G))])
+        seen = self._start(out, [("cuda0", int(12.5 * self.G)), ("ram", int(64.3 * self.G))])
         self.assertTrue(seen["cuda0"][0].startswith("[server] loading model weights: cuda0  6.2/12.5 ["), seen)
         self.assertTrue(seen["cuda0"][1].startswith("[server] loading model weights: cuda0 12.5/12.5 ["), seen)
         self.assertTrue(seen["ram"][1].startswith("[server] loading model weights: ram   64.3/64.3 ["), seen)
@@ -1931,26 +1933,26 @@ class LoadProgress(unittest.TestCase):
         self.assertEqual(len(loaded), 1)
         self.assertRegex(loaded[0], r"^\[server\] loaded   76\.8GiB \d+\.\ds  cuda0=12\.5GiB ram=64\.3GiB$")
 
-    def test_two_cards_the_result_names_each_card_as_nvidia_smi_numbers_it(self):
+    def test_two_cards_the_result_names_each_card_as_the_engine_numbers_it(self):
         out = Tty()
-        self._start(out, [2, 3], [("cuda0", 23 * self.G), ("cuda1", 9 * self.G), ("ram", 40 * self.G)], overlap=True)
+        self._start(out, [("cuda0", 23 * self.G), ("cuda1", 9 * self.G), ("ram", 40 * self.G)], overlap=True)
         loaded, = [x.split("\x1b[2K")[-1] for x in out.getvalue().splitlines() if "[server] loaded" in x]
-        self.assertTrue(loaded.endswith("  cuda2=23.0GiB cuda3=9.0GiB ram=40.0GiB"), loaded)
+        self.assertTrue(loaded.endswith("  cuda0=23.0GiB cuda1=9.0GiB ram=40.0GiB"), loaded)
         self.assertNotIn("placed", out.getvalue())                       # a terminal keeps its one bar
 
     def test_four_cards_and_ram_keep_one_bar_column_and_a_zero_card_prints_zero(self):
         out = Tty()
         shares = [("cuda0", 30 * self.G), ("cuda1", 14 * self.G), ("cuda2", 0), ("cuda3", 7 * self.G), ("ram", 101 * self.G)]
-        seen = self._start(out, [3, 10, 1, 0], shares)
+        seen = self._start(out, shares)
         rows = [r for rs in seen.values() for r in rs]
         self.assertEqual(len({r.index(" [") for r in rows}), 1, rows)
-        self.assertTrue(seen["cuda1"][0].startswith("[server] loading model weights: cuda10    7.0/14.0 ["), seen)
+        self.assertTrue(seen["cuda1"][0].startswith("[server] loading model weights: cuda1    7.0/14.0 ["), seen)
         loaded, = [x.split("\x1b[2K")[-1] for x in out.getvalue().splitlines() if "[server] loaded" in x]
-        self.assertTrue(loaded.endswith("  cuda3=30.0GiB cuda10=14.0GiB cuda1=0.0GiB cuda0=7.0GiB ram=101.0GiB"), loaded)
+        self.assertTrue(loaded.endswith("  cuda0=30.0GiB cuda1=14.0GiB cuda2=0.0GiB cuda3=7.0GiB ram=101.0GiB"), loaded)
 
     def test_off_a_terminal_each_stage_prints_once_with_its_own_total(self):
         out = io.StringIO()
-        self._start(out, [0, 1], [("cuda0", int(23.25 * self.G)), ("cuda1", 0), ("ram", int(55.6 * self.G))], overlap=True)
+        self._start(out, [("cuda0", int(23.25 * self.G)), ("cuda1", 0), ("ram", int(55.6 * self.G))], overlap=True)
         lines = out.getvalue().splitlines()
         self.assertEqual(len(lines), 3, lines)                            # no sample of the whole load reads as a stage
         self.assertRegex(lines[0], r"^\[server\] placed   cuda0 23\.2GiB \d+\.\ds$")
@@ -2002,7 +2004,7 @@ class LoadProgress(unittest.TestCase):
         self.assertEqual(load_into("basalt load: into n-gram table"), "n-gram table")
         self.assertIsNone(load_into("basalt load: into"))
         out = Tty()
-        bars = LoadBars(out, gpus=[2, 3])
+        bars = LoadBars(out)
         bars.set_total(5 << 30)
         for target, total in (("cuda0", 2 << 30), ("n-gram table", 3 << 30)):
             bars.set_share(target, 0, total)
@@ -2018,7 +2020,7 @@ class LoadProgress(unittest.TestCase):
         bars.set_share("n-gram table", 3 << 30, 3 << 30)
         bars.update("weights", 5 << 30, 5 << 30)
         bars.finish()
-        self.assertRegex(out.getvalue(), r"\[server\] loaded   5\.0GiB \S+s  cuda2=2\.0GiB n-gram table=3\.0GiB\n")
+        self.assertRegex(out.getvalue(), r"\[server\] loaded   5\.0GiB \S+s  cuda0=2\.0GiB n-gram table=3\.0GiB\n")
 
     @staticmethod
     def _screen(raw: str) -> list[str]:
@@ -2041,7 +2043,7 @@ class LoadProgress(unittest.TestCase):
         from serve.engine import progress
         from serve.engine.progress import LoadBars
         G = 1 << 30
-        bars = progress._active = LoadBars(out, gpus=[0, 1])
+        bars = progress._active = LoadBars(out)
         try:
             bars.set_total(58 * G)
             bars.set_share("cuda0", 0, 40 * G)
@@ -2090,26 +2092,26 @@ class LoadProgress(unittest.TestCase):
         self.assertIsNone(load_kv("basalt load: kv slot cuda1 100 5 900"))      # a line states one size: what is backed
         self.assertIsNone(load_progress("basalt load: kv cuda0 100 5"))
         out = io.StringIO()
-        bars = LoadBars(out, gpus=[2, 3])
+        bars = LoadBars(out)
         bars.set_total(2 << 30)
         bars.set_kv("cuda0", 4 << 30, 262144)
         bars.update("weights", 2 << 30, 2 << 30)
         bars.finish()
         first, second = out.getvalue().splitlines()
         self.assertTrue(first.startswith("[server] loaded   2.0GiB "))   # the allocation is not in the total
-        self.assertEqual(second, "[server] kv       4.0GiB cuda2 tokens=262144")
+        self.assertEqual(second, "[server] kv       4.0GiB cuda0 tokens=262144")
 
     def test_kv_line_sums_solo_slots_and_draft_per_device(self):
         from serve.engine.progress import LoadBars
-        bars = LoadBars(io.StringIO(), gpus=[2, 3])
+        bars = LoadBars(io.StringIO())
         bars.set_kv("cuda0", 4 << 30, 262144)
         bars.set_kv("cuda0", 4 << 30, 262144, "slot")
         bars.set_kv("cuda0", 4 << 30, 262144, "slot")
         bars.set_kv("cuda0", 1 << 29, 262144, "draft")
         bars.set_kv("cuda1", 1 << 30, 1000, "slot")
         self.assertEqual(bars.kv_lines(), [
-            "[server] kv       12.5GiB cuda2 solo=262144 slots=2x262144 draft=0.5GiB",
-            "[server] kv       1.0GiB cuda3 slots=1x1000"])
+            "[server] kv       12.5GiB cuda0 solo=262144 slots=2x262144 draft=0.5GiB",
+            "[server] kv       1.0GiB cuda1 slots=1x1000"])
 
     def test_an_elastic_kv_line_reads_backed_over_the_ceiling(self):
         """A state that grows with its conversations: what it backs now over the ceiling (that and the room the engine
@@ -2119,11 +2121,11 @@ class LoadProgress(unittest.TestCase):
         self.assertEqual(info_kv_rooms("INFO kv=int8 kv_room=cuda0:4080218931:262144 spec=8"), [("cuda0", 4080218931, 262144)])
         self.assertEqual(info_kv_rooms("INFO kv_room=cuda0:1:2 kv_room=cuda1:3:4"), [("cuda0", 1, 2), ("cuda1", 3, 4)])
         self.assertEqual(info_kv_rooms("INFO kv=int8 kv_room=cuda0:x:1 kv_room=cuda0:1 kv_room=:1:2 elastic_kv_ceiling=5"), [])
-        bars = LoadBars(io.StringIO(), gpus=[2, 3])
+        bars = LoadBars(io.StringIO())
         bars.set_kv(*load_kv("basalt load: kv cuda0 536870912 262144"))
         bars.set_kv(*load_kv("basalt load: kv draft cuda0 107374182 262144"))
         bars.set_kv_room(*info_kv_rooms("INFO kv_room=cuda0:4080218931:262144")[0])
-        self.assertEqual(bars.kv_lines(), ["[server] kv       0.6/4.4GiB cuda2 elastic ceiling=262144"])
+        self.assertEqual(bars.kv_lines(), ["[server] kv       0.6/4.4GiB cuda0 elastic ceiling=262144"])
         slots = LoadBars(io.StringIO())
         for _ in range(16):                                    # 16 slots of a 1M context each: 12 GiB a slot when full
             slots.set_kv("cuda0", 1 << 26, 1048576, "slot")
@@ -2158,11 +2160,6 @@ class LoadProgress(unittest.TestCase):
             narrate_start(log, 0, done, out=plain)
         self.assertEqual(out.getvalue().splitlines(), ["[server] kv       0.1/10.6GiB cuda0 elastic slots=2 ceiling=936960"])
         self.assertEqual(plain.getvalue().splitlines(), ["[server] kv       0.1GiB cuda0 slots=2x1048576"])
-
-    def test_names_follow_the_picked_cards(self):
-        from serve.engine.progress import LoadBars
-        self.assertEqual(LoadBars(gpus=[2, 3]).key("cuda1"), "cuda3")
-        self.assertEqual(LoadBars().key("cuda1"), "cuda1")
 
     def test_narrator_shows_warnings_and_the_result(self):
         from serve.engine.progress import narrate_start
@@ -2346,7 +2343,7 @@ class LiveRate(unittest.TestCase):
     def live(self, rows, now):
         """The live line for requests given as (slot, generated, max, started-ago, windows, window tokens)."""
         from types import SimpleNamespace
-        self.svc.engine = SimpleNamespace(batch=4)
+        self.svc.engine = SimpleNamespace(batch=4, max_context=CTX)
         self.svc.live_reqs = {}
         for i, (slot, n, mx, ago, w, wt) in enumerate(rows):
             st = {"busy": True, "slot": slot, "generated": n, "max_tokens": mx, "started": now - ago - 1,
@@ -2357,15 +2354,73 @@ class LiveRate(unittest.TestCase):
     def test_live_line_lists_every_generating_slot(self):
         now = time.time()
         self.assertEqual(self.live([(0, 454, 2048, 4.0, 150, 454)], now),
-                         "[server] live | s1 tg=454/2048 113.5t/s | total 114t/s")
+                         "[server] live | s1 tg=454/2048 113.5t/s | k=1 | total 114t/s")
         line = self.live([(0, 400, 2048, 4.0, 100, 400), (1, 300, 1024, 3.0, 0, 0), (2, 100, 512, 2.0, 50, 100),
                           (3, 0, 512, 1.0, 0, 0)], now)
         self.assertEqual(line, "[server] live | s1 tg=400/2048 100.0t/s | s2 tg=300/1024 100.0t/s | "
-                               "s3 tg=100/512 50.0t/s | s4 tg=0/512 0.0t/s | total 250t/s")
+                               "s3 tg=100/512 50.0t/s | s4 tg=0/512 0.0t/s | k=4 | total 250t/s")
         self.assertIsNone(self.live([], now))
         # just after the first token: no rate
         self.assertEqual(self.live([(0, 1, 100, 0.1, 1, 1)], now), "[server] live | s1 tg=1/100 | total 0t/s")
         self.assertNotIn("acc=", self.live([(0, 454, 2048, 4.0, 150, 454)], now))      # exact figures only on the done line
+
+    def test_concurrency_stats_group_the_live_rates(self):
+        """live_line samples the aggregate decode rate by how many decode slots the engine occupied, on the shared accounting."""
+        now = time.time()
+        self.live([(0, 400, 2048, 4.0, 0, 0), (1, 300, 1024, 3.0, 0, 0)], now)     # two slots, 100 t/s each
+        self.assertEqual(self.svc.metrics()["conc_stats"], {"2": {"avg": 200.0, "max": 200.0, "n": 1}})
+        self.live([(2, 500, 1024, 5.0, 0, 0)], now)                                 # a solo row: its own bucket
+        self.assertEqual(self.svc.metrics()["conc_stats"]["1"], {"avg": 100.0, "max": 100.0, "n": 1})
+
+    def test_a_too_young_row_skips_the_sample(self):
+        """A sample needs every DECODING row aged past LIVE_MIN_S: a too-young one skips the tick, it does not
+        pull the average down.  A queued row (no slot) is not part of the sample, so it cannot spoil it."""
+        now = time.time()
+        self.live([(0, 400, 2048, 4.0, 0, 0), (1, 30, 1024, 0.1, 0, 0)], now)
+        self.assertEqual(self.svc.metrics()["conc_stats"], {})
+
+    def test_a_queued_row_does_not_key_the_sample(self):
+        """Behind a deep queue most open requests only wait: the sample keys on the DISTINCT decode slots the
+        engine occupies (a slot shared by several requests counts once), not on every open one, so the key stays
+        at the batch's size and the rate is the decoding requests' alone (100+75+50+25, the slotless 225 out)."""
+        now = time.time()
+        self.live([(0, 400, 2048, 4.0, 0, 0), (1, 300, 1024, 4.0, 0, 0), (2, 200, 512, 4.0, 0, 0),
+                   (3, 100, 512, 4.0, 0, 0), (None, 900, 2048, 4.0, 0, 0)], now)
+        self.assertEqual(self.svc.metrics()["conc_stats"], {"4": {"avg": 250.0, "max": 250.0, "n": 1}})
+
+    def test_a_shared_slot_counts_once(self):
+        """The axis is the occupied decode slots, not the requests riding them: two requests sharing one slot key
+        the sample on 1, and their rates still sum into it (100 + 75 t/s on that single occupied slot).  In production
+        _slot_of keeps a slot to its end (service.py:1641-1649), so a slot can be held by two requests at once."""
+        now = time.time()
+        self.live([(0, 400, 2048, 4.0, 0, 0), (0, 300, 1024, 4.0, 0, 0)], now)
+        self.assertEqual(self.svc.metrics()["conc_stats"], {"1": {"avg": 175.0, "max": 175.0, "n": 1}})
+
+    def test_a_too_young_queued_row_does_not_spoil_the_sample(self):
+        """The freshness rule guards the sample's own rows: a queued row (no slot) too young for a rate is not
+        part of it, so it skips nothing."""
+        now = time.time()
+        self.live([(0, 400, 2048, 4.0, 0, 0), (1, 300, 1024, 4.0, 0, 0), (2, 200, 512, 4.0, 0, 0),
+                   (3, 100, 512, 4.0, 0, 0), (None, 30, 2048, 0.1, 0, 0)], now)
+        self.assertEqual(self.svc.metrics()["conc_stats"], {"4": {"avg": 250.0, "max": 250.0, "n": 1}})
+
+    def test_the_live_line_total_counts_every_generating_request(self):
+        """The line's total sums every generating request, the slotless one included; only conc_stats is keyed
+        on the distinct decode slots the engine occupies."""
+        now = time.time()
+        line = self.live([(0, 400, 2048, 4.0, 0, 0), (1, 300, 1024, 4.0, 0, 0), (2, 200, 512, 4.0, 0, 0),
+                          (3, 100, 512, 4.0, 0, 0), (None, 900, 2048, 4.0, 0, 0)], now)
+        self.assertIn("total 475t/s", line)        # 100+75+50+25 decoding, plus the slotless row's 225
+        self.assertEqual(self.svc.metrics()["conc_stats"], {"4": {"avg": 250.0, "max": 250.0, "n": 1}})
+
+    def test_concurrency_stats_outlive_the_engine(self):
+        """The scaling figures live with the totals window, not the engine: a restarted engine keeps them,
+        and only --totals-reset (or the console's reset) closes the window."""
+        now = time.time()
+        self.live([(0, 400, 2048, 4.0, 0, 0)], now)
+        self.assertEqual(len(self.svc.metrics()["conc_stats"]), 1)
+        self.svc.engine.gen = 99
+        self.assertEqual(len(self.svc.metrics()["conc_stats"]), 1)
 
     def test_the_engine_counts_windows_per_thread(self):
         eng = ProcessEngine.__new__(ProcessEngine)
@@ -2869,6 +2924,9 @@ class UsageAndStatus(unittest.TestCase):
         self.assertEqual(s["last_timings"]["cache_n"], ClockedEngine.REUSED)
         self.assertIn("at", s["last_timings"])
         self.assertIsNone(s["context"]["elastic_kv_ceiling"])             # an engine without an elastic KV
+        self.assertIsInstance(s["process_started"], int)
+        self.assertGreaterEqual(s["process_uptime_s"], 0)
+        self.assertEqual(s["conc_stats"], {})
 
     def test_v1_status_elastic_kv_ceiling(self):
         """The ceiling is the engine's latest INFO elastic_kv_ceiling, as it moves."""
@@ -2973,6 +3031,15 @@ class SharingTheGpu(unittest.TestCase):
         self.assertTrue(self.engine.alive())
         self.assertEqual(self.req("/load", {}), (200, {"status": "loaded"}))
         self.assertEqual(self.engine.starts, 1)
+
+    def test_engine_ready_stamps_successful_loads(self):
+        """A successful load stamps engine_ready and /v1/status reports it; an engine never loaded has none."""
+        self.svc.unload()
+        self.assertIsNone(self.svc.engine_ready_at)
+        code, body = self.req("/v1/load", {})
+        self.assertEqual(code, 200)
+        self.assertIsInstance(self.svc.engine_ready_at, float)
+        self.assertIsInstance(body["engine_ready"], int)
 
     def test_unload_refused_while_a_request_runs(self):
         with self.svc.fifo:

@@ -12,7 +12,8 @@ const gib = n => num(n) ? (n / 1024 ** 3).toFixed(1) : "-";
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ESC[c]);
 const drawn = new WeakMap();
-const html = (el, h) => { if (drawn.get(el) !== h) { el.innerHTML = h; drawn.set(el, h); } };   // skip unchanged redraws
+const scrollableKids = root => [...root.querySelectorAll("*")].filter(d => { const o = getComputedStyle(d).overflowY; return o === "auto" || o === "scroll"; });
+const html = (el, h) => { if (drawn.get(el) !== h) { const top = el.scrollTop, kids = scrollableKids(el).map(d => d.scrollTop); el.innerHTML = h; drawn.set(el, h); el.scrollTop = top; scrollableKids(el).forEach((d, i) => { if (i < kids.length) d.scrollTop = kids[i]; }); } };   // skip unchanged redraws; a redraw keeps the reader's place, in the pane and its scrolling columns
 const text = (el, v) => { if (el.textContent !== v) el.textContent = v; };
 const HIST = 60;
 const kt = n => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 100000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);   // 41.2k, 262k, 1M
@@ -116,7 +117,21 @@ function hoverChart(el, a) {
 /* ---- session figures ---- */
 const big = n => !num(n) ? "-" : n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : kt(n);
 const dur = ms => !num(ms) || ms <= 0 ? "-" : ms < 60000 ? BTI18N.t('ui.seconds', { n: Math.round(ms / 1000) }) : ms < 3600000 ? BTI18N.t('ui.minutes', { n: Math.round(ms / 60000) }) : BTI18N.t('ui.hours', { n: (ms / 3600000).toFixed(1) });
-const uptime = () => M && M.totals && num(M.totals.since) ? dur(Date.now() - M.totals.since * 1000) : "-";
+const uptime = () => M && M.timing && num(M.timing.process_started) ? dur(Date.now() - M.timing.process_started * 1000)
+  : M && M.totals && num(M.totals.since) ? dur(Date.now() - M.totals.since * 1000) : "-";
+const sinceAbs = ts => num(ts) ? new Date(ts * 1000).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "-";
+// the state word, annotated by the phase: exactly one running request (with several, one request's phase would stand for all)
+function stateWord(live, name) {
+  const p = live.phase;
+  if (live.state !== "generating" || (live.slots || {}).active !== 1 || !p) return [name, ""];
+  if (p === "thinking") return [BTI18N.t('state.thinking'), ""];
+  if (p === "answering") return [BTI18N.t('state.answering'), ""];
+  if (p.startsWith("writing a tool call") || p === "tool call complete") {
+    const tw = BTI18N.t('state.toolCall');
+    return [tw, p.startsWith("writing a tool call") ? `${tw}: ${p.replace(/^writing a tool call: /, "")}` : ""];
+  }
+  return [name, ""];
+}
 // the conversation cache, only when something is cached and a model is up
 const cached = (conv, live) => !["unloaded", "asleep", "loading"].includes(live.state) && conv && num(conv.parked) && conv.parked > 0;
 const usd = v => !num(v) || v === 0 ? "$0" : v < 0.01 ? `$${v.toFixed(4)}` : v < 1 ? `$${v.toFixed(3)}` : v < 100 ? `$${v.toFixed(2)}` : `$${fmt(v, 2)}`;
@@ -403,8 +418,13 @@ function drawExperts(eng, r, peers) {
   const resident = !eng.spill && num(eng.expert_slots) && num(eng.expert_total) && eng.expert_total > 0 && eng.expert_slots >= eng.expert_total;
   const peer = r && num(r.pcie_share) ? r.pcie_share : null, hit = resident ? 1 : r && num(r.hit_rate) ? r.hit_rate : null;
   const spill = eng.spill, ssd = spill ? (r && num(r.ssd_share) ? r.ssd_share : hit == null ? null : 0) : 0;
-  const tiers = [["VRAM", T_VRAM, hit == null ? null : hit * (1 - (peer || 0)), "t0"]];
-  if (peer != null) tiers.push([peers > 1 ? BTI18N.t('experts.peerCards', { n: peers }) : peers === 1 ? BTI18N.t('experts.peerCard') : BTI18N.t('experts.overPcie'), T_PEER, peer, "t1"]);
+  // with several cards the tiers name them: which GPU holds the experts is what the split is about
+  const gnames = (((M.hardware_static || {}).gpus) || []).map(g => shortGpu(g.name));
+  const peerNames = gnames.slice(1, peers + 1);
+  const peerBase = peers > 1 ? BTI18N.t('experts.peerCards', { n: peers }) : peers === 1 ? BTI18N.t('experts.peerCard') : BTI18N.t('experts.overPcie');
+  const peerLabel = peerNames.length ? `${peerBase} · ${peerNames.join(", ")}` : peerBase;
+  const tiers = [[peers ? `VRAM · ${gnames[0] || "GPU 0"}` : "VRAM", T_VRAM, hit == null ? null : hit * (1 - (peer || 0)), "t0"]];
+  if (peer != null) tiers.push([peerLabel, T_PEER, peer, "t1"]);
   tiers.push(["CPU", T_CPU, hit == null ? null : Math.max(0, (1 - hit) * (1 - (peer || 0)) - (ssd || 0)), "t2"]);
   if (spill) tiers.push(["SSD", T_SSD, ssd, "t3"]);
   $(".exp").classList.toggle("spill", !!spill);
@@ -416,7 +436,11 @@ function drawExperts(eng, r, peers) {
   html($("#exp-key"), spill ? `<span class="warn"><b>${esc(BTI18N.t('experts.ssdLine', { n: spill.experts, gib: gb }))}</b></span>`
     : map ? `<span>${esc(BTI18N.t('experts.shownLine', { shown: fmt(map.tier.length), total: fmt(map.total), per: fmt(Math.max(1, Math.round(map.total / map.tier.length))) }))}</span>`
     : `<span>${held ? esc(BTI18N.t('experts.heldInVramLine', { slots: fmt(Math.min(eng.expert_slots, eng.expert_total)), total: fmt(eng.expert_total) })) : ""}</span><span>${resident ? esc(BTI18N.t('experts.allInVram')) : hit == null ? (r ? esc(BTI18N.t('experts.noLookupsReported')) : esc(BTI18N.t('experts.noRequestYet'))) : esc(BTI18N.t('experts.lastRequestLookups'))}</span>`);
-  if (map) return drawExpertMap(map);
+  if (map) {
+    drawExpertMap(map);
+    if (peers) $("#exp-map").title += ` Light: ${gnames[0] || "GPU 0"}; blue: the peer card${peerNames.length ? ` (${peerNames.join(", ")})` : ""}.`;
+    return;
+  }
   actFeed(null);
   drawSplit(tiers, hit == null ? "" : [BTI18N.t('experts.splitTitle', { cells: SPLIT_CELLS }), held].filter(Boolean).join("\n"));
 }
@@ -447,8 +471,8 @@ function drawWeights(eng, wmap) {
   $("#exp-map").title = BTI18N.t('experts.weightsMapTitle');
 }
 
-/* ---- tabs: Requests | Stats | Slots | Hardware | Logs (keys 1-5 and L; #tab=req|stats|slots|hw|logs opens one) ---- */
-const TABS = ["req", "stats", "slots", "hw", "logs"];
+/* ---- tabs: Requests | Performance | Stats | Slots | Hardware | Logs (keys 1-5 and L; #tab=req|perf|stats|slots|hw|logs opens one) ---- */
+const TABS = ["req", "perf", "stats", "slots", "hw", "logs"];
 const fromHash = (/tab=(\w+)/.exec(location.hash) || [])[1];
 let tab = (t => TABS.includes(t) ? t : "req")(fromHash || storeGet("basalt.tab3"));
 function setTab(t) {
@@ -468,6 +492,7 @@ function drawTabs(live, reqs, slots, total, G) {
   const n = live.queued || 0, active = slots.filter(s => s.is_processing).length;
   // while a slot runs, busy over all; otherwise the slot count, in grey
   const T = [["req", BTI18N.t('tabs.requests'), n ? BTI18N.t('tabs.queuedBadge', { n }) : reqs.length ? String(reqs.length) : "", n ? "hot" : ""],
+    ["perf", BTI18N.t('tabs.performance'), "", ""],
     ["stats", BTI18N.t('tabs.stats'), "", ""],
     ["slots", BTI18N.t('tabs.slots'), active ? (total > 1 ? BTI18N.t('tabs.activeOf', { active, total }) : BTI18N.t('tabs.oneActive')) : total > 1 ? "" : BTI18N.t('tabs.oneSlot'), active ? "hot" : ""],
     ["hw", BTI18N.t('tabs.hardware'), G.length ? BTI18N.t(G.length === 1 ? 'tabs.gpuOne' : 'tabs.gpus', { n: G.length }) : "", ""],
@@ -478,7 +503,8 @@ function drawTabs(live, reqs, slots, total, G) {
 }
 function drawPanes() {
   TABS.forEach(t => { $(`#p-${t}`).hidden = t !== tab; });
-  $("#lfilter").hidden = tab !== "logs"; if (tab !== "logs") $("#jump").hidden = true;
+  $("#lfilter").hidden = $("#lexport").hidden = tab !== "logs";
+  if (tab !== "logs") $("#jump").hidden = true;
   if (tab === "logs" && follow) logEl.scrollTop = logEl.scrollHeight;   // a hidden log cannot scroll; catch up when shown
 }
 
@@ -633,7 +659,8 @@ function drawSlots(all, allSeries, reqs, total) {
   html($("#p-slots"), `<div class="scards n${n}">${slots.map(s => slotCard(s, series[s.id], reqs, max, size, want)).join("")}</div>`);
 }
 
-/* ---- Requests: queue and history | tokens per request | last and best, cache | totals ---- */
+/* ---- Requests: the queue and the request list | tokens per request. Performance (drawPerf): totals, throughput by
+   concurrency, last and best, cache ---- */
 function requestsPane(live, reqs, multi) {
   const rows = [];
   if (!multi && (live.state === "reading" || live.state === "generating"))
@@ -703,27 +730,58 @@ function lastList(reqs, best) {
     + kv(esc(BTI18N.t('requests.decode')), r && num(r.decode_tok_s) ? `${r.decode_tok_s.toFixed(1)} tok/s` : "-") + `</dl>`
     + `<h3>${esc(BTI18N.t('requests.bestSinceStarted'))}</h3><dl class="kv">`
     + (bd ? `<div title="${esc(BTI18N.t('requests.bestDecodeTitle', { id: bd.id, tokens: fmt(bd.output_tokens), time: clock(bd.time * 1000) }))}"><dt>${esc(BTI18N.t('requests.decode'))}</dt><dd>${fmt(bd.tok_s, 1)} tok/s</dd></div>` : kv(BTI18N.t('requests.decode'), "-"))
-    + (bp ? `<div title="${esc(BTI18N.t('requests.bestPrefillTitle', { id: bp.id, tokens: fmt(bp.read_tokens), time: clock(bp.time * 1000) }) + (bp.recent ? `, ${esc(BTI18N.t('requests.fastestRecent'))}` : ""))}"><dt>${esc(BTI18N.t('requests.prefill'))}</dt><dd>${fmt(bp.tok_s)} tok/s</dd></div>` : kv(BTI18N.t('requests.prefill'), "-")) + `</dl>`;
+    + (bp ? `<div title="${esc(BTI18N.t('requests.bestPrefillTitle', { id: bp.id, tokens: fmt(bp.read_tokens), time: clock(bp.time * 1000) }) + (bp.recent ? `, ${esc(BTI18N.t('requests.fastestRecent'))}` : ""))}"><dt>${esc(BTI18N.t('requests.prefill'))}</dt><dd>${fmt(bp.tok_s)} tok/s</dd></div>` : kv(BTI18N.t('requests.prefill'), "-")) + `</dl>`
+    + `<p class="cap">${esc(BTI18N.t('perf.bestCap'))}</p>`;
 }
 function cacheList(conv, live) {
   const up = !["unloaded", "asleep", "loading"].includes(live.state) && conv, refused = up && num(conv.refused) && conv.refused > 0;
-  if (!cached(conv, live) && !refused) return "";
+  const onDisk = up && num(conv.disk) && conv.disk > 0;
+  if (!cached(conv, live) && !refused && !onDisk) return "";
   return `<h3>${esc(BTI18N.t('requests.conversationCache'))}</h3><dl class="kv">${cached(conv, live) ? kv(esc(BTI18N.t('requests.cached')), esc(BTI18N.t('requests.chatCachedLine', { n: conv.parked, gib: gib(conv.bytes) }))) : ""}`
+    + (onDisk ? kv(esc(BTI18N.t('requests.onDisk')), esc(BTI18N.t('requests.onDiskLine', { n: conv.disk, gib: gib(conv.disk_bytes) }))) : "")
     + (num(conv.evictions) && cached(conv, live) ? kv(esc(BTI18N.t('requests.evictedToMakeRoom')), fmt(conv.evictions)) : "")
     + (refused ? kv(esc(BTI18N.t('requests.parkingRefused')), fmt(conv.refused)) : "")
-    + (num(conv.restored) && cached(conv, live) ? kv(esc(BTI18N.t('requests.lastRestore')), num(conv.restored_ms) ? esc(BTI18N.t('requests.restoredTimed', { tokens: fmt(conv.restored), ms: Math.round(conv.restored_ms) })) : esc(BTI18N.t('requests.restoredPlain', { tokens: fmt(conv.restored) }))) : "") + `</dl>`;
+    + (num(conv.restored) && cached(conv, live) ? kv(esc(BTI18N.t('requests.lastRestore')), num(conv.restored_ms) ? esc(BTI18N.t('requests.restoredTimed', { tokens: fmt(conv.restored), ms: Math.round(conv.restored_ms) })) : esc(BTI18N.t('requests.restoredPlain', { tokens: fmt(conv.restored) }))) : "")
+    + (up && (num(conv.restores_ram) || num(conv.restores_disk))
+      ? kv(esc(BTI18N.t('requests.restoredFrom')), esc(BTI18N.t('requests.restoredFromLine', { ram: fmt(conv.restores_ram), disk: fmt(conv.restores_disk) }))) : "") + `</dl>`;
 }
 function sessionList(t) {
   const n = t && num(t.requests) ? t : null;
   return `<h3>${esc(BTI18N.t('requests.totals'))}</h3><dl class="kv">`
     + (n ? kv(esc(BTI18N.t('requests.requestsServed')), fmt(n.requests)) + kv(esc(BTI18N.t('requests.tokensWritten')), fmt(n.written)) + kv(esc(BTI18N.t('requests.promptTokens')), fmt(n.prompt)) + kv(esc(BTI18N.t('requests.reusedFromCache')), fmt(n.reused))
       + kv(esc(BTI18N.t('requests.timeReading')), esc(dur(n.prompt_ms))) + kv(esc(BTI18N.t('requests.timeGenerating')), esc(dur(n.decode_ms)))
-      + kv(esc(BTI18N.t('requests.averageDecode')), n.decode_ms > 0 ? `${(n.written / (n.decode_ms / 1000)).toFixed(1)} <span class="u">tok/s</span>` : "-")
-      + kv(esc(BTI18N.t('requests.averageRead')), n.prompt_ms > 0 ? `${fmt((n.prompt - n.reused) / (n.prompt_ms / 1000))} <span class="u">tok/s</span>` : "-")
+      + kv(esc(BTI18N.t('requests.averageDecode')), n.dec_ms > 0 ? `${(n.dec_tokens / (n.dec_ms / 1000)).toFixed(1)} <span class="u">tok/s</span>` : "-")
+      + kv(esc(BTI18N.t('requests.averageRead')), n.read_ms > 0 ? `${fmt(n.read_tokens / (n.read_ms / 1000))} <span class="u">tok/s</span>` : "-")
       + kv(esc(BTI18N.t('requests.uptime')), esc(uptime())) : kv(esc(BTI18N.t('requests.requestsServed')), "-")) + `</dl>`;
 }
 function drawReq(live, reqs, total) {
-  html($("#p-req"), `<div class="rq"><div class="rq-main"><h3>${esc(BTI18N.t('requests.queue'))}</h3>${queuePane(live)}<h3>${esc(BTI18N.t('requests.recentRequests'))}</h3>${requestsPane(live, reqs, total > 1)}</div></div>`);
+  html($("#p-req"), `<div class="rq"><div class="rq-main"><h3>${esc(BTI18N.t('requests.queue'))}</h3>${queuePane(live)}<h3>${esc(BTI18N.t('requests.recentRequests'))}</h3>${requestsPane(live, reqs, total > 1)}</div>`
+    + `<div class="rq-side chart">${ctxHistory(reqs)}</div></div>`);
+}
+// the Performance tab: the aggregate figures, freed from the request list so both get room
+function drawPerf(live, reqs) {
+  html($("#p-perf"), `<div class="perf"><div class="perf-col">${sessionList(M.totals)}${concurrencyPane(M.conc_stats)}</div>`
+    + `<div class="perf-col">${lastList(reqs, M.best || {})}${cacheList(M.conversation, live)}</div></div>`);
+}
+// aggregate decode throughput grouped by how many decode slots the engine occupies at once: the scaling story, sampled by live_line every 2 s
+function concurrencyPane(cs) {
+  const ks = cs ? Object.keys(cs).map(Number).filter(k => num(k) && cs[k] && num(cs[k].n) && cs[k].n > 0).sort((a, b) => a - b) : [];
+  if (!ks.length) return "";
+  let top = ks[0];
+  for (const k of ks) if (cs[k].avg > cs[top].avg) top = k;
+  let peakK = ks[0];
+  for (const k of ks) if (cs[k].max > cs[peakK].max) peakK = k;   // the summed rate's best sample, over every concurrency
+  const rows = ks.map(k => {
+    const c = cs[k], avg = num(c.avg) ? c.avg : 0, each = k > 0 ? avg / k : avg;
+    return `<tr><td>${k}${k === top && ks.length > 1 ? " ★" : ""}</td>`
+      + `<td class="r">${avg.toFixed(0)}</td><td class="r">${each.toFixed(0)}</td>`
+      + `<td class="r">${num(c.max) ? c.max.toFixed(0) : "-"}</td><td class="r">${fmt(c.n)}</td></tr>`;
+  }).join("");
+  return `<h3>${esc(BTI18N.t('perf.title'))}</h3>`
+    + `<p class="cap">${BTI18N.t('perf.maxTotalCap', { max: num(cs[peakK].max) ? `<b>${cs[peakK].max.toFixed(0)} t/s</b>` : "-" })}</p>`
+    + `<table class="mini"><thead><tr><th>${esc(BTI18N.t('perf.atOnce'))}</th>`
+    + `<th class="r">${esc(BTI18N.t('perf.avgTotal'))}</th><th class="r">${esc(BTI18N.t('perf.avgEach'))}</th><th class="r">${esc(BTI18N.t('perf.peakTs'))}</th><th class="r">${esc(BTI18N.t('perf.samples'))}</th></tr></thead><tbody>${rows}</tbody></table>`
+    + `<p class="cap">${esc(BTI18N.t('perf.cap'))}</p>`;
 }
 // Stats: the tokens of the recent requests, the last request with the best since the server started, and the totals
 function drawStats(live, reqs) {
@@ -822,12 +880,15 @@ function drawHw(hw, st, hist, eng) {
     [esc(BTI18N.t('hardware.available')), "var(--basalt-800)", T - hw.ram_used]], T, 340) : bar(num(hw.ram_total) ? hw.ram_used / T : 0);
   const disk = dh ? `<div class="dsk">${spark(tail(dh), nice(Math.max(10, ...dh.filter(num))))}</div>` : "<span></span>";
   const held = num(eng.expert_slots) && num(eng.expert_total) && eng.expert_total > 0 ? `${fmt(Math.min(eng.expert_slots, eng.expert_total))} <span class="u">of ${fmt(eng.expert_total)}</span>` : null;
+  const ps = M && M.timing && num(M.timing.process_started) ? M.timing.process_started : null;
+  const er = M && M.timing && num(M.timing.engine_ready) ? M.timing.engine_ready : null;
   // four blocks spread over the column's height, so a block without its pending rows leaves no hole
   const sys = `<div class="blk"><h4 title="${esc(st.cpu_name || "")}">${esc(shortCpu(st.cpu_name) || "CPU")} <span>${num(hw.cpu) ? `${Math.round(hw.cpu)}%` : ""}</span></h4>${ccd}</div>`
     + `<div class="blk"><h4>RAM <span>${gib(hw.ram_used)} / ${gib(hw.ram_total)} GiB</span></h4>${ram}</div>`
     + `<div class="blk"><div class="srow"><span>${esc(BTI18N.t('hardware.read'))}</span>${disk}<b>${num(hw.disk_read_mb) ? hw.disk_read_mb.toFixed(1) : "-"} <span class="u">MB/s</span></b></div></div>`
     + cells([R ? [esc(BTI18N.t('hardware.pageCache')), `${gib(R.page_cache)} <span class="u">GiB</span>`] : null,
       when(bw, [esc(BTI18N.t('hardware.ramBandwidth')), `${bw} <span class="u">GB/s</span>`]), held ? [esc(BTI18N.t('hardware.expertsInVram')), held, BTI18N.t('hardware.expertsHeldInVram')] : null, [esc(BTI18N.t('hardware.uptime')), esc(uptime())],
+      when(ps, [esc(BTI18N.t('hardware.upSince')), sinceAbs(ps), BTI18N.t('hardware.upSinceTitle')]), when(er, [esc(BTI18N.t('hardware.engineReady')), sinceAbs(er), BTI18N.t('hardware.engineReadyTitle')]),
       [esc(BTI18N.t('hardware.driver')), st.driver ? `${esc(st.driver)} <span class="u">CUDA ${esc(st.cuda || "-")}</span>` : "-"],
       eng.version ? ["Basalt", `${esc(eng.version)}${commit ? ` <span class="u">${esc(commit)}</span>` : ""}`] : null]);
   html($("#p-hw"), `<div class="hw"><div class="hw-g">${gpus}</div><div class="hw-s">${sys}</div></div>`);
@@ -915,6 +976,7 @@ function draw() {
   drawTabs(live, reqs, slots, total, (M.hardware || {}).gpus || []);
   // only the open pane is drawn; the others are drawn when opened
   if (tab === "req") drawReq(live, reqs, total);
+  else if (tab === "perf") drawPerf(live, reqs);
   else if (tab === "stats") drawStats(live, reqs);
   else if (tab === "slots") drawSlots(slots, slots.map((_, k) => tail((hist.slot_tok_s || [])[k])), reqs, total);
   else if (tab === "hw") drawHw(M.hardware || {}, M.hardware_static || {}, hist, eng);
@@ -930,7 +992,26 @@ function shortLog(msg) {
   return m ? BTI18N.t('logs.restoredLine', { tokens: k(+m[1]), ms: Math.round(+m[2]) }) : msg;
 }
 const logEl = $("#log"), MAXLOG = 400;
-let logCount = 0, warnCount = 0, follow = true;
+let logCount = 0, warnCount = 0, errCount = 0, follow = true;
+let logFilter = "all";
+// the counts ride on the filter buttons, so an empty filtered list reads as empty, not as broken
+function filterLabels() {
+  const w = $('#lfilter button[data-f="warn"]'), e = $('#lfilter button[data-f="err"]');
+  const wt = warnCount ? `${BTI18N.t('static.main.warnings')} (${fmt(warnCount)})` : BTI18N.t('static.main.warnings');
+  const et = errCount ? `${BTI18N.t('static.main.errors')} (${fmt(errCount)})` : BTI18N.t('static.main.errors');
+  if (w.textContent !== wt) w.textContent = wt;
+  if (e.textContent !== et) e.textContent = et;
+}
+function applyFilter() {
+  logEl.querySelector(".filter-note")?.remove();
+  if (logFilter === "all") return;
+  const want = logFilter === "err" ? ["err"] : ["warn", "err"];
+  if ([...logEl.children].some(d => want.includes(d.className))) return;
+  const d = document.createElement("div");
+  d.className = "empty filter-note";
+  d.textContent = logFilter === "err" ? BTI18N.t('logs.noErrors') : BTI18N.t('logs.noWarnOrErr');
+  logEl.append(d);
+}
 const srcTag = s => s === "srv" ? BTI18N.t('ui.server') : s === "eng" ? BTI18N.t('ui.engine') : s;
 function lineEl(e) {
   const d = document.createElement("div");
@@ -947,6 +1028,8 @@ function append(lines) {
   logEl.append(...lines.map(lineEl));
   while (logEl.childElementCount > MAXLOG) logEl.firstChild.remove();
   logCount += lines.length; warnCount += lines.filter(l => l.lvl === "warn" || l.lvl === "err").length;
+  errCount += lines.filter(l => l.lvl === "err").length;
+  filterLabels(); if (logFilter !== "all") applyFilter();
   const z = lines[lines.length - 1];
   text($("#ticker-t"), `${clock(z.t * 1000)}  ${srcTag(z.src)}  ${shortLog(z.msg)}`);
   $("#ticker").dataset.lvl = z.lvl;
@@ -958,18 +1041,48 @@ $("#jump").onclick = () => { follow = true; logEl.scrollTop = logEl.scrollHeight
 $("#lfilter").addEventListener("click", e => {
   const b = e.target.closest("button[data-f]"); if (!b) return;
   $("#lfilter").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
-  logEl.classList.toggle("warnonly", b.dataset.f === "warn");
+  logFilter = b.dataset.f;
+  logEl.classList.toggle("warnonly", logFilter === "warn");
+  logEl.classList.toggle("erronly", logFilter === "err");
+  applyFilter();
   if (follow) logEl.scrollTop = logEl.scrollHeight;
 });
+async function fetchLogsExport() {
+  const r = await fetch("api/logs/export", { cache: "no-store",
+    headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {} });
+  return r.text();
+}
+$("#log-copy").onclick = async () => {
+  const text = await fetchLogsExport();
+  const done = () => { $("#log-copy").textContent = "Copied"; setTimeout(() => { $("#log-copy").textContent = "Copy"; }, 1500); };
+  try { await navigator.clipboard.writeText(text); done(); }
+  catch (_) {
+    const t = document.createElement("textarea"); t.value = text; document.body.append(t); t.select();
+    document.execCommand("copy"); t.remove(); done();
+  }
+};
+$("#log-download").onclick = async () => {
+  const text = await fetchLogsExport();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  a.download = `basalt-logs-${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.txt`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
 function clearLog(note) {
-  logCount = 0; warnCount = 0;
-  const d = document.createElement("div"); d.className = "empty"; d.textContent = note; logEl.replaceChildren(d);
+  logCount = 0; warnCount = 0; errCount = 0; filterLabels();
+  if (logFilter === "all") {
+    const d = document.createElement("div"); d.className = "empty"; d.textContent = note; logEl.replaceChildren(d);
+  } else {
+    logEl.replaceChildren(); applyFilter();   // one note, the filter's, not two
+  }
   text($("#ticker-t"), "");
   $("#ticker").dataset.lvl = "";
 }
 
 /* ---- streamed logs (stream() is topbar.js's; the state stream is the shell's, handed to state() below) ---- */
-let lastLog = null, logInstance = null;
+let lastLog = null, logInstance = null, logState = BTI18N.t('ui.connecting'), logRing = "";
+const paintLogStatus = () => text($("#log-status"), logState + (logRing ? " · " + logRing : ""));
 const connectLogs = stream(() => "api/logs/stream" + (lastLog === null ? "" :
   `?after=${lastLog}&instance=${encodeURIComponent(logInstance)}`), data => {
   const reset = data.reset || (logInstance !== null && logInstance !== data.instance_id);
@@ -978,13 +1091,22 @@ const connectLogs = stream(() => "api/logs/stream" + (lastLog === null ? "" :
   }
   logInstance = data.instance_id;
   if (data.dropped) append([{ t: Date.now() / 1000, src: "srv", lvl: "warn", msg: BTI18N.t('ui.logLinesDropped') }]);
+  const rg = data.ring;
+  logRing = rg && num(rg.count) && rg.count > 0
+    ? `${BTI18N.t('logs.ringLine', { n: fmt(rg.count), from: clock(rg.first_t * 1000), to: clock(rg.last_t * 1000) })}`
+      + (rg.dropped ? ` · ${BTI18N.t('logs.ringLost', { n: fmt(rg.dropped) })}` : "")
+    : "";
   const fresh = (data.lines || []).filter(line => lastLog === null || line.id > lastLog);
   append(fresh);
   lastLog = data.next;
+  paintLogStatus();
   if (!logCount && !reset) clearLog(BTI18N.t('ui.noLogLinesYet'));
   if (reset && !fresh.length && !data.dropped) draw();
-}, state => text($("#log-status"), { connecting: BTI18N.t('ui.connecting'), locked: BTI18N.t('ui.apiKeyRequired'),
-  live: BTI18N.t('ui.live'), offline: BTI18N.t('ui.disconnectedRetrying') }[state]), apiKey);
+}, state => {
+  logState = { connecting: BTI18N.t('ui.connecting'), locked: BTI18N.t('ui.apiKeyRequired'),
+    live: BTI18N.t('ui.live'), offline: BTI18N.t('ui.disconnectedRetrying') }[state] || state;
+  paintLogStatus();
+}, apiKey);
 
 /* ---- pricing dialog ---- */
 /* ---- support: the footer heart opens a quiet dialog of links; it never opens by itself ---- */

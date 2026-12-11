@@ -146,6 +146,17 @@ class Buffer(unittest.TestCase):
         self.assertEqual((len(lines), last), (CAPACITY, CAPACITY + 5))
         self.assertEqual(lines[0]["id"], 6)
 
+    def test_snapshot_reports_the_ring_span(self):
+        """The ring's own span, intrinsic to the buffer: what it holds, what it lost since start."""
+        b = LogBuffer(capacity=4)
+        for i in range(6):
+            b.add("srv", str(i))
+        ring = b.snapshot(0, 2)["ring"]
+        self.assertEqual((ring["count"], ring["capacity"], ring["dropped"]), (4, 4, 2))
+        self.assertEqual((ring["first_t"], ring["last_t"]), (b.lines[0]["t"], b.lines[-1]["t"]))
+        empty = LogBuffer().snapshot(0, 2)["ring"]
+        self.assertEqual((empty["first_t"], empty["last_t"], empty["count"], empty["dropped"]), (None, None, 0, 0))
+
     def test_threads_get_distinct_ids(self):
         b = LogBuffer()
         threads = [threading.Thread(target=lambda: [b.add("srv", "x") for _ in range(100)]) for _ in range(8)]

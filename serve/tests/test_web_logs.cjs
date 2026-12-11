@@ -90,11 +90,40 @@ vm.runInNewContext(page() + `
   ]);
   append([]);
   globalThis.loadedState = {
-    logCount, warnCount, classes: $("#log").children.map(c => c.className),
+    logCount, warnCount, errCount, classes: $("#log").children.map(c => c.className),
     tickerLvl: $("#ticker").dataset.lvl,
-  };`, ctx);
+    warnLabel: $('#lfilter button[data-f="warn"]').textContent,
+    errLabel: $('#lfilter button[data-f="err"]').textContent,
+  };
+  clearLog("No log lines yet.");   // an empty log under a filter is what the note is for
+  logFilter = "err"; applyFilter();
+  globalThis.errNote = $("#log").children.some(c => c.className.includes("filter-note"));
+  logFilter = "all"; applyFilter();
+  globalThis.noteGone = !$("#log").children.some(c => c.className.includes("filter-note"));
+  globalThis.cacheHtml = cacheList({ parked: 2, bytes: 3221225472, disk: 4, disk_bytes: 6442450944,
+                                     restores_ram: 5, restores_disk: 7 }, { state: "loaded" });`, ctx);
 assert.deepEqual(JSON.parse(JSON.stringify(ctx.emptyState)), { logCount: 0, warnCount: 0, placeholder: ["No log lines yet."] });
-assert.deepEqual(JSON.parse(JSON.stringify(ctx.loadedState)), { logCount: 3, warnCount: 2, classes: ["", "warn", "err"], tickerLvl: "err" });
+assert.deepEqual(JSON.parse(JSON.stringify(ctx.loadedState)), { logCount: 3, warnCount: 2, errCount: 1,
+  classes: ["", "warn", "err"], tickerLvl: "err", warnLabel: "Warnings (2)", errLabel: "Errors (1)" });
+assert.ok(ctx.errNote, "the err filter notes an empty list");
+assert.ok(ctx.noteGone, "the note leaves with the filter");
+assert.ok(ctx.cacheHtml.includes("On disk") && ctx.cacheHtml.includes("4 chat")
+  && ctx.cacheHtml.includes("5 from RAM · 7 from disk"), "the cache panel shows the disk tier and the restore split");
+
+// Verify the experts split names the cards when more than one holds experts.
+const gpuCtx = { ...ctx };
+vm.runInNewContext(page() + `
+  M = {
+    hardware_static: { gpus: [{ index: 0, name: "NVIDIA GeForce RTX 5090" },
+                              { index: 1, name: "NVIDIA GeForce RTX 3090" }] },
+    hardware: { gpus: [{ index: 0 }, { index: 1 }] },
+    experts_map: null,
+  };
+  drawExperts({ expert_slots: 3, expert_total: 3 }, { pcie_share: 0.3, hit_rate: 0.7 }, 1);
+  globalThis.legHtml = $("#exp-leg").innerHTML;
+  globalThis.vHtml = $("#exp-v").innerHTML;`, gpuCtx);
+assert.ok(gpuCtx.vHtml.includes("VRAM · RTX 5090"), "the main tier names its card");
+assert.ok(gpuCtx.legHtml.includes("Peer card · RTX 3090"), "the peer tier names its card");
 
 // Verify app.js tolerates restricted sessionStorage (private mode / sandboxed iframe).
 const restrictedCtx = {

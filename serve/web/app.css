@@ -301,6 +301,11 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100
 .rq-side.chart .lg span { white-space: nowrap; }
 .rq-main h3:not(:first-child), .rq-side h3:not(:first-child) { margin-top: 24px; }
 .qnone { font: 400 var(--fs-meta)/1 var(--font-sans); color: var(--fg-3); padding: 2px 0; }
+/* the Performance tab: two scrolling columns of aggregate figures */
+.perf { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; }
+.perf > * { min-height: 0; overflow: auto; padding-bottom: 18px; }
+.perf h3:not(:first-child) { margin-top: 18px; }
+.perf .cap { font: 400 var(--fs-meta)/1.45 var(--font-mono); color: var(--fg-3); margin: 8px 0 0; }
 .qsum { display: flex; gap: 24px; margin-bottom: 8px; font: 400 var(--fs-meta)/1 var(--font-mono); color: var(--fg-2); }
 .qsum b { color: var(--fg); font-weight: 500; }
 table { width: 100%; border-collapse: collapse; }
@@ -463,7 +468,7 @@ table.mini td { padding: 4px 8px 4px 0; line-height: 16px; border-top: 1px solid
 .gpu .vb { display: flex; flex-direction: column; gap: 8px; }
 .hw { height: 100%; align-content: start; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 56px; }
 .hw-g, .hw-s { min-height: 0; }
-.hw-s { display: flex; flex-direction: column; gap: clamp(12px, calc(2.4 * var(--vh)), 26px); }
+.hw-s { height: 100%; display: flex; flex-direction: column; justify-content: space-between; gap: clamp(12px, calc(2.4 * var(--vh)), 26px); overflow-y: auto; }
 .hw-s .blk { display: flex; flex-direction: column; gap: 8px; }
 .hw-s > * { flex: none; }
 .ccd { display: grid; grid-template-columns: 52px 1fr 40px; align-items: center; gap: 10px; font: 400 var(--fs-meta)/1 var(--font-mono); color: var(--fg-3); }
@@ -508,6 +513,7 @@ table.mini td { padding: 4px 8px 4px 0; line-height: 16px; border-top: 1px solid
 #log .warn span, #log .warn u { color: var(--warn); }
 #log .err span, #log .err u { color: var(--err); }
 #log.warnonly > div:not(.warn):not(.err):not(.empty) { display: none; }
+#log.erronly > div:not(.err):not(.empty) { display: none; }
 #log > div:last-child:not(.warn):not(.err):not(.empty) span { color: var(--fg); }
 #log .empty { display: block; color: var(--fg-3); }
 
@@ -533,6 +539,7 @@ a.tot { color: inherit; text-decoration: none; }
   .panel { flex: none; height: 380px; }
   .hero { flex: none; }
   .tail { position: sticky; bottom: 0; }
+  main { padding-bottom: var(--foot); }   /* the sticky footer would otherwise cover the bottom of the scrolled page */
 }
 @media (max-width: 1180px) {
   .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 56px; }

@@ -378,6 +378,7 @@ class OverHttp(unittest.TestCase):
             p = Path(d) / "t.totals.json"
             p.write_text('{"requests": 2}', encoding="utf-8")
             self.svc.totals_path = str(p)
+            self.svc.accounting.conc_stats = {1: [100.0, 2, 60.0]}
             locked_during_reset = []
             from serve import totals as totals_mod
             real_reset = totals_mod.totals_reset_file
@@ -390,6 +391,52 @@ class OverHttp(unittest.TestCase):
                 code, body, _ = self.req("POST", "/api/totals-reset", {}, {"Content-Type": "application/json"})
             self.assertEqual(code, 200, body)
             self.assertEqual(locked_during_reset, [True])
+            for k in ("read_ms", "read_tokens", "dec_ms", "dec_tokens"):     # the reset keeps every persisted key
+                self.assertEqual(self.svc.totals[k], 0)
+            self.assertEqual(self.svc.accounting.conc_stats, {})             # the scaling buckets close with the counters
+            self.assertNotIn("conc_stats", json.loads(p.read_text(encoding="utf-8")))
+            code, body, _ = self.req("POST", "/v1/chat/completions",
+                                     {"model": "m", "messages": [{"role": "user", "content": "hi"}],
+                                      "max_tokens": 8}, {"Content-Type": "application/json"})
+            self.assertEqual(code, 200, body)                                  # a request after the reset settles fine
+
+    def test_load_totals_restores_the_paired_clocks(self):
+        """A saved file's paired clocks come back: the averages stay lifetime across a restart."""
+        self.start()
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "t.totals.json"
+            p.write_text('{"read_ms": 500.0, "read_tokens": 900, "dec_ms": 700.0, "dec_tokens": 120}',
+                         encoding="utf-8")
+            self.svc.totals_path = str(p)
+            self.svc.load_totals()
+            self.assertEqual(self.svc.totals["read_ms"], 500.0)
+            self.assertEqual(self.svc.totals["read_tokens"], 900)
+            self.assertEqual(self.svc.totals["dec_ms"], 700.0)
+            self.assertEqual(self.svc.totals["dec_tokens"], 120)
+
+    def test_load_totals_restores_the_concurrency_buckets(self):
+        """The scaling buckets come back with the counters: sums and samples add onto this start's own bucket,
+        the peak keeps the larger, and a foreign or malformed bucket cannot spoil the start."""
+        self.start()
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "t.totals.json"
+            p.write_text('{"conc_stats": {"2": [800.0, 4, 250.0], "x": [1, 1, 1], "3": ["a", 1, 2]}}',
+                         encoding="utf-8")
+            self.svc.totals_path = str(p)
+            self.svc.accounting.conc_stats = {2: [200.0, 1, 120.0]}        # a bucket this start already sampled
+            self.svc.load_totals()
+            self.assertEqual(self.svc.accounting.conc_stats, {2: [1000.0, 5, 250.0]})
+
+    def test_the_totals_file_keeps_the_concurrency_buckets(self):
+        """A save writes the buckets beside the counters, so the Performance tab's window survives a restart."""
+        self.start()
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "t.totals.json"
+            self.svc.totals_path = str(p)
+            self.svc.accounting.conc_stats = {4: [1000.0, 2, 600.0]}
+            with self.svc.status_lock:
+                self.svc._save_totals()
+            self.assertEqual(json.loads(p.read_text(encoding="utf-8"))["conc_stats"], {"4": [1000.0, 2, 600.0]})
 
     def test_malformed_max_tokens_returns_400(self):
         self.start()

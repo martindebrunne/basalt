@@ -60,12 +60,16 @@
       <div id="tabs" role="tablist"></div>
       <span class="grow"></span>
       <div class="tog" id="lfilter" role="group" aria-label="Log level" data-i18n-aria-label="static.main.logLevel" hidden>
-        <button type="button" data-f="all" aria-pressed="true" data-i18n="static.main.all">All</button><span aria-hidden="true">·</span><button type="button" data-f="warn" aria-pressed="false" data-i18n="static.main.warnings">Warnings</button>
+        <button type="button" data-f="all" aria-pressed="true" data-i18n="static.main.all">All</button><span aria-hidden="true">·</span><button type="button" data-f="warn" aria-pressed="false" data-i18n="static.main.warnings">Warnings</button><span aria-hidden="true">·</span><button type="button" data-f="err" aria-pressed="false" data-i18n="static.main.errors">Errors</button>
+      </div>
+      <div class="tog" id="lexport" role="group" aria-label="Log export" hidden>
+        <button type="button" id="log-copy" data-i18n="monitor.copy">Copy</button><span aria-hidden="true">·</span><button type="button" id="log-download" data-i18n="monitor.download">Download</button>
       </div>
       <button type="button" class="jump" id="jump" hidden data-i18n="static.main.jumpToLatest">Jump to latest</button>
     </nav>
     <div class="body">
       <section class="pane" id="p-req" role="tabpanel" hidden></section>
+      <section class="pane" id="p-perf" role="tabpanel" hidden></section>
       <section class="pane" id="p-stats" role="tabpanel" hidden></section>
       <section class="pane" id="p-slots" role="tabpanel" hidden></section>
       <section class="pane" id="p-hw" role="tabpanel" hidden></section>
