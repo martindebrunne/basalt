@@ -9,7 +9,7 @@ name: windows-x64
 on:
   workflow_dispatch:
   push:
-    branches: [peer-ampere-windows]
+    branches: [peer-ampere-windows, main]
 
 permissions:
   contents: read
