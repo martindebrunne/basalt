@@ -778,7 +778,8 @@ def build_parser() -> argparse.ArgumentParser:
                          "\"loaded\": false and the load's percent, as the web page reads; 503 answers 503 with the same fields "
                          "plus \"progress\" (0..1), \"message\" and a Retry-After, for a proxy in front that takes any 200 as ready")
     ap.add_argument("--totals-reset", action="store_true",
-                    help="reset the persistent counters: move the current file to .prev.json and start fresh")
+                    help="reset the persistent counters: move the current file to .prev.json and start fresh, "
+                         "the throughput-by-concurrency buckets included")
     ap.add_argument("--cost-in", type=cost_rate, default=0, metavar="USD",
                     help="price per million input tokens in US dollars (default 0)")
     ap.add_argument("--cost-out", type=cost_rate, default=0, metavar="USD",

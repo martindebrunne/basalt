@@ -2413,13 +2413,14 @@ class LiveRate(unittest.TestCase):
         self.assertIn("total 475t/s", line)        # 100+75+50+25 decoding, plus the slotless row's 225
         self.assertEqual(self.svc.metrics()["conc_stats"], {"4": {"avg": 250.0, "max": 250.0, "n": 1}})
 
-    def test_concurrency_stats_reset_with_the_engine(self):
-        """The scaling figures are facts about the engine that produced them: a restarted engine starts its own."""
+    def test_concurrency_stats_outlive_the_engine(self):
+        """The scaling figures live with the totals window, not the engine: a restarted engine keeps them,
+        and only --totals-reset (or the console's reset) closes the window."""
         now = time.time()
         self.live([(0, 400, 2048, 4.0, 0, 0)], now)
         self.assertEqual(len(self.svc.metrics()["conc_stats"]), 1)
         self.svc.engine.gen = 99
-        self.assertEqual(self.svc.metrics()["conc_stats"], {})
+        self.assertEqual(len(self.svc.metrics()["conc_stats"]), 1)
 
     def test_the_engine_counts_windows_per_thread(self):
         eng = ProcessEngine.__new__(ProcessEngine)
