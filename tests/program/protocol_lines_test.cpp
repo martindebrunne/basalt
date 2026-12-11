@@ -23,6 +23,8 @@ int main() {
     // a restore adds the tokens it returned and its ms
     EXPECT(conversation_line(5, 12000000000ull, 1, 2, 187342, 912.34), "CONV parked=5 bytes=12000000000 evictions=1 refused=2 restored=187342 restored_ms=912.3\n");
     EXPECT(conversation_line(1, 2, 3, 4, 0, 0.0), "CONV parked=1 bytes=2 evictions=3 refused=4 restored=0 restored_ms=0.0\n");
+    // the disk tier's residence and the restores each tier served ride on the same line
+    EXPECT(conversation_line(2, 3, 4, 5, -1, 0, nullptr, 8, 9), "CONV parked=2 bytes=3 evictions=4 refused=5 restores_ram=8 restores_disk=9\n");
 
     // a disk tier adds its own figures, under their own names: a disk write or read is not the RAM tier's
     DiskFigures disk;

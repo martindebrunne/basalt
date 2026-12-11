@@ -66,13 +66,15 @@ struct DiskFigures {
     uint64_t refused_budget = 0, refused_volume = 0, refused_queue = 0;
 };
 
-/// `CONV parked=N bytes=N evictions=N refused=N[ restored=N restored_ms=X][ disk_*]`: the conversation cache's RAM tier and
-/// the parkings RAM admission refused since startup, after a park, a refusal or (with `restored` >= 0, the tokens a request
-/// got back and the ms it took) a restore; with `disk`, the disk tier's own figures since the start, kept apart from the
-/// RAM tier's because a write or a restore that went to disk is not the RAM tier's business.
+/// `CONV parked=N bytes=N evictions=N refused=N[ restored=N restored_ms=X][ disk_*][ restores_ram=N restores_disk=N]`:
+/// the conversation cache's RAM tier and the parkings RAM admission refused since startup, after a park, a refusal or
+/// (with `restored` >= 0, the tokens a request got back and the ms it took) a restore; with `disk`, the disk tier's own
+/// figures since the start, kept apart from the RAM tier's because a write or a restore that went to disk is not the RAM
+/// tier's business; `restores_ram`/`restores_disk` the restores served from each tier since startup.
 inline std::string conversation_line(size_t parked, size_t bytes, size_t evictions, uint64_t refused,
                                      long long restored = -1, double restored_ms = 0,
-                                     const DiskFigures* disk = nullptr) {
+                                     const DiskFigures* disk = nullptr, long long restores_ram = -1,
+                                     long long restores_disk = -1) {
     std::string l = "CONV parked=" + std::to_string(parked) + " bytes=" + std::to_string(bytes) +
                     " evictions=" + std::to_string(evictions) + " refused=" + std::to_string(refused);
     if (disk) {
@@ -100,6 +102,8 @@ inline std::string conversation_line(size_t parked, size_t bytes, size_t evictio
         std::snprintf(ms, sizeof ms, "%.1f", restored_ms);
         l += " restored=" + std::to_string(restored) + " restored_ms=" + ms;
     }
+    if (restores_ram >= 0)
+        l += " restores_ram=" + std::to_string(restores_ram) + " restores_disk=" + std::to_string(restores_disk);
     return l + "\n";
 }
 

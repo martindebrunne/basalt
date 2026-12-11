@@ -5,6 +5,7 @@
 #include "batch_plan.hpp"
 #include "console_stats.hpp"
 #include "decode_gaps.hpp"
+#include "park_grace.hpp"
 #include "basalt/core/checkpoint_transfer.hpp"
 #include "basalt/core/conversation_cache.hpp"
 #include "basalt/core/conversation_prefault.hpp"
@@ -328,6 +329,8 @@ public:
     // the disk tier under it (--conversation-cache-dir): what leaves the session or the RAM cache is written there,
     // and a prompt that starts with a stored conversation reads it back, after a restart too
     basalt::core::ConversationStore disk{};
+    // the restores served from each tier since startup; the CONV line carries them so the GUI tells them apart
+    uint64_t restores_ram_ = 0, restores_disk_ = 0;
     virtual int64_t disk_min_tokens() const = 0;
     // the disk tier's floor: --conversation-cache-disk-min-tokens when set, else the model's own
     int64_t disk_min_floor() const {
@@ -369,8 +372,11 @@ public:
     };
     std::map<uint64_t, HeldPrompt> prompts{};
     /// Prompts held at once at most: past it the oldest goes (a request that never freed its prompt). Every slot's request
-    /// holds one and may hold its continuation's beside it, and queued requests hold theirs.
-    size_t prompts_cap() const { return 64 + 4 * bs.size(); }
+    /// holds one and may hold its continuation's beside it, and queued requests hold theirs — so the cap covers the whole
+    /// file, not the batch: in batch mode there is no fifo, and a deep queue holds a prompt per waiting request. The ids
+    /// are the host's RAM, not the card's; past the cap the oldest goes and its request re-holds when it asks or
+    /// attaches again.
+    size_t prompts_cap() const { return 512 + 4 * bs.size(); }
     /// The tokens an idle slot's conversation holds for its next turn; null when it holds none (or is decoding).
     const std::vector<int32_t>* idle_ids(int b) const;
     struct SlotMeet {
@@ -524,14 +530,19 @@ public:
     /// The decode expert cache hit rate line of a request's summary.
     static void log_expert_counts(int64_t hits, int64_t lookups, int64_t offloaded);
     // ---- idle conversations out of VRAM.  An idle conversation (a cached batch slot's, or the solo session's while
-    // no request works there) keeps its KV in VRAM until the work beside it has run kParkAfterBusy seconds: the
+    // no request works there) keeps its KV in VRAM until the work beside it has run the park's grace seconds: the
     // expert-cache slots its cells hold have then cost that work about what moving it out and back costs, both
-    // in proportion to its tokens.  From then on, the VRAM a session is short of comes from it before the expert
-    // cache's slots, and an idle engine moves it out to regrow the cache.  It goes to the RAM tier outside its
-    // budget when RAM admits it, else it stays only on the disk tier when that holds it, else in VRAM; its next
-    // turn reads it back like any parked conversation.  Before a prompt is refused for want of VRAM, any idle
-    // conversation goes.
-    static constexpr double kParkAfterBusy = 15.0;
+    // in proportion to its tokens.  The grace is kParkAfterBusy at a calm decode pressure and drops as the
+    // pressure starves the expert cache (park_grace.hpp, the adaptive park); the idle engine's own park (no
+    // request needing room) keeps the constant, as a stale pressure must not park a fresh conversation.  From
+    // then on, the VRAM a session is short of comes from it before the expert cache's slots, and an idle engine
+    // moves it out to regrow the cache.  It goes to the RAM tier outside its budget when RAM admits it, else it
+    // stays only on the disk tier when that holds it, else in VRAM; its next turn reads it back like any parked
+    // conversation.  Before a prompt is refused for want of VRAM, any idle conversation goes.
+    // the adaptive park's state: the busy clock of the last adaptive park, and the expert cache's slots when the
+    // adaptive grace last applied (-1: re-armed)
+    double last_adaptive_park_ = -1e18;
+    int64_t adapt_arm_slots_ = -1;
     /// the solo session's conversation while a request works in another slot (that request's, moved out of `live`)
     struct SoloBook {
         std::vector<int32_t> live;

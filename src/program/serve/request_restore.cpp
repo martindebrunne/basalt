@@ -192,6 +192,7 @@ Flow Request::restore() {
         incoming_lent = runtime_.conversations->shares_start_only(parked);
         runtime_.conversations->note_hit(parked.index);
         incoming.emplace(runtime_.conversations->take(parked.index));
+        ++runtime_.restores_ram_;
     }
     // RAM below the guard's floor (another program's peak): shed (after the conversation this request
     // continues is taken out of the cache), then let it come back before the request starts; a STOP ends the
@@ -314,6 +315,7 @@ Flow Request::restore() {
             incoming.emplace(std::move(image));
             in_tokens = on_disk.tokens;
             in_live = true;
+            ++runtime_.restores_disk_;
         }
         if (!incoming) {   // not read: the RAM tier's match, when the shed left one
             const auto again = runtime_.conversations->best(ids32, runtime_.req_imgs, want_cvec);
@@ -323,6 +325,7 @@ Flow Request::restore() {
                 incoming.emplace(runtime_.conversations->take(again.index));
                 in_tokens = again.tokens;
                 in_live = again.live;
+                ++runtime_.restores_ram_;
             }
         }
     }

@@ -264,9 +264,11 @@ class Service:
         self.waiting: dict[int, dict] = {}              # single stream: requests waiting for the turn
         self.best: dict[str, dict] = {}                 # fastest whole request of this engine: "decode", "prefill"
         self._best_gen = getattr(self.engine, "gen", 0)  # the engine process the figures came from
+        self.conc_stats: dict[int, list] = {}           # aggregate decode rate sampled by how many decode slots the engine decodes on: k -> [sum, count, max]; shared on accounting, kept with the totals file
         self.history = collections.deque(maxlen=500)    # finished requests, newest last
         self.requests_done = 0                           # finished requests since start
-        self.totals = {"prompt": 0, "reused": 0, "written": 0, "prompt_ms": 0.0, "decode_ms": 0.0}   # their sums
+        from serve.totals import totals_zero
+        self.totals = totals_zero()   # the lifetime sums; the read/dec pairs tie tokens to the clock that timed them
         from serve.prometheus import PromStats
         self.prom = PromStats()                          # latency histograms & finish/draft totals for /metrics
         self.totals_path = None                          # persistent counters file (None: this start only)
@@ -277,6 +279,8 @@ class Service:
         self.last_timings = None                         # last request's timings
         self.last_request_at = None                      # last request start or finish
         self.started_at = time.time()
+        self.process_started_at = time.time()       # this server process: never overwritten by load_totals (started_at is the cumulative counters window)
+        self.engine_ready_at = None                 # when the engine last finished loading (cold load, wake or restart); None until then
         self.status_lock = threading.Lock()
         self.monitor = Monitor(self)
         self.accounting = self
@@ -316,19 +320,22 @@ class Service:
         restored from the file only when the CLI did not explicitly set it."""
         if not self.totals_path:
             return
-        from serve.totals import totals_load_file, totals_add_saved
+        from serve.totals import totals_load_file, totals_add_saved, totals_add_conc
         saved = totals_load_file(self.totals_path)
         if saved:
             with self.status_lock:
                 snap = {"since": int(self.started_at), "requests": self.requests_done, **self.totals}
                 merged = totals_add_saved(snap, saved)
-                for k in ("prompt", "reused", "written", "prompt_ms", "decode_ms"):
+                for k in self.totals:                          # every persisted key, the paired clocks included
                     if k in merged:
                         self.totals[k] = merged[k]
                 if "requests" in merged:
                     self.requests_done = merged["requests"]
                 if "since" in merged:
                     self.started_at = merged["since"]
+                conc = saved.get("conc_stats")
+                if isinstance(conc, dict):              # the scaling buckets close the same window as the counters
+                    self.accounting.conc_stats = totals_add_conc(conc, self.accounting.conc_stats)
             cli_set = pricing_cli or set()
             field_to_cli = {"cost_input_per_million": "cost_in",
                             "cost_output_per_million": "cost_out",
@@ -345,7 +352,7 @@ class Service:
         """Write the lifetime counters to disk after a request finishes.  Call with status_lock held."""
         if not self.totals_path or self._totals_broken:
             return
-        from serve.totals import totals_write_file, totals_with_cost
+        from serve.totals import totals_write_file, totals_with_cost, totals_conc_of
         try:
             snap = {"since": int(self.started_at), "requests": self.requests_done, **self.totals}
             totals_with_cost(snap, self.cost_input_per_million, self.cost_output_per_million,
@@ -354,6 +361,7 @@ class Service:
             # file so it does not override "same as input" on reload.
             snap["cost_cache_write_per_million"] = self.cost_cache_write_per_million
             snap["cost_cache_hit_per_million"] = self.cost_cache_hit_per_million
+            snap["conc_stats"] = totals_conc_of(self.accounting.conc_stats)
             totals_write_file(self.totals_path, snap)
         except OSError as e:
             if not self._totals_broken:
@@ -492,6 +500,7 @@ class Service:
         self.loading = True
         try:
             self._ensure_loaded()
+            self.engine_ready_at = time.time()      # a success only: the finally below also runs when the load fails
             if self.on_loaded is not None:
                 self.on_loaded()
         except (EngineDied, EngineStuck, GpuBusy) as e:
@@ -1222,12 +1231,18 @@ class Service:
         with self.status_lock:
             self._drop_stale_best()
             best = {k: dict(v) for k, v in self.best.items()}
+            conc = {str(k): {"avg": (v[0] / v[1]) if v[1] else 0.0, "max": v[2], "n": v[1]}
+                    for k, v in account.conc_stats.items()}     # one consistent snapshot, under the same lock as best
         console = getattr(self.engine, "console", None)
         return {**({"slots": rows if self.loaded() else []} if include_slots else {}),
                 "engine": engine, "live": live, "requests": hist[::-1][:REQUESTS_SHOWN], "best": best,
                 "experts_map": console.expert_map() if console is not None else None,
                 "gaps": console.gaps() if console is not None else None,
                 "totals": totals, "conversation": dict(getattr(self.engine, "conversation", None) or {}),
+                "timing": {"process_started": int(self.process_started_at),
+                           "engine_ready": int(self.engine_ready_at) if self.engine_ready_at else None,
+                           "counters_since": int(account.started_at)},
+                "conc_stats": conc,
                 "hardware": hardware_view(tel["now"], tel["static"], info, cards, l3), "hardware_static": tel["static"],
                 "history": tel["history"]}
 
@@ -1278,8 +1293,11 @@ class Service:
     def v1_status(self) -> dict:
         """GET /v1/status: model, context, APIs, activity and last timings, for clients that poll status."""
         with self.status_lock:
+            self._drop_stale_best()
             s = dict(self.status)
             last_t, last_at = (dict(self.last_timings) if self.last_timings else None), self.last_request_at
+            conc = {str(k): {"avg": (v[0] / v[1]) if v[1] else 0.0, "max": v[2], "n": v[1]}
+                    for k, v in self.accounting.conc_stats.items()}
         tel = self.telemetry.snapshot() if getattr(self, "telemetry", None) else {"now": {}, "static": {}}
         gpus, gpus_static = (tel.get("now") or {}).get("gpus") or [], (tel.get("static") or {}).get("gpus") or []
         hw, name = (gpus[0] if gpus else {}), (gpus_static[0].get("name") if gpus_static else None)
@@ -1299,6 +1317,8 @@ class Service:
                                   "constrained_decoding": bool(self.grammar_engine), "stream_buffered": False},
             "engine": (getattr(self.engine, "info", {}) or {}).get("version"),
             "started": int(self.started_at), "uptime_s": int(time.time() - self.started_at),
+            "process_started": int(self.process_started_at), "process_uptime_s": int(time.time() - self.process_started_at),
+            "engine_ready": int(self.engine_ready_at) if self.engine_ready_at else None,
             "cache_max_tokens": ctx,
             # the cells of K/V all sessions together can hold before a request is refused (None: no elastic KV)
             "context": {"native": ctx, "max_positions": ctx,
@@ -1306,6 +1326,7 @@ class Service:
             "concurrency": {"serving": max(1, int(getattr(self.engine, "batch", 0) or 0)),
                             "requested": max(1, int(getattr(self.engine, "batch", 0) or 0)),
                             **self.scheduler()},
+            "conc_stats": conc,
             "dialects": ["/v1/chat/completions", "/v1/messages", "/v1/responses"],
             "vision": {"enabled": images, "available": images, "error": None},
             "activity": {"requests": self.requests_done + int(busy), "in_flight": int(busy) + int(s.get("queued") or 0),
@@ -1653,7 +1674,12 @@ class Service:
         return st["slot"]
 
     def live_line(self, now: float) -> str | None:
-        """One line for every request that is generating; None when none is."""
+        """One line for every request that is generating; None when none is.  The line's total sums every
+        generating request; the conc_stats figure sums the ones the engine decodes and keys them by the
+        DISTINCT decode slots they occupy (a slot shared by several requests counts once), so the axis is how
+        wide the batch decodes, up to the engine's batch.  A too-young decoding row still skips the sample.
+        The line carries `k=<n>`, the distinct decode slots of that sample, so a pulled ring reads the
+        concurrency without counting slot tags."""
         with self.status_lock:
             reqs = [st for st, _ in self.live_reqs.values()] or ([self.status] if self.status.get("busy") else [])
             rows = []
@@ -1664,14 +1690,31 @@ class Service:
                 rows.append((-1 if slot is None else slot, dict(st)))
         if not rows:
             return None
-        parts, total = [], 0.0
+        parts, total, run_total = [], 0.0, 0.0
+        slots = set()                                   # the distinct decode slots occupied, counted once each
+        spoiled = False                                 # a decoding row too young for a rate skips the sample
         for slot, st in sorted(rows, key=lambda r: r[0]):
             seen = now - st["first_token"]
             rate = st["generated"] / seen if seen >= LIVE_MIN_S else None   # too soon after the first token for a rate
-            total += rate or 0.0
+            if rate is None:
+                spoiled = spoiled or slot >= 0          # a queued row too young does not spoil the sample
+            else:
+                total += rate
+                if slot >= 0:
+                    slots.add(slot)
+                    run_total += rate
             parts.append(f"{slot_tag(None if slot < 0 else slot)} tg={st['generated']}/{st.get('max_tokens')}"
                          + (f" {rate:.1f}t/s" if rate is not None else ""))
-        return "[server] live | " + " | ".join(parts) + f" | total {total:.0f}t/s"
+        conc_k = None if spoiled else len(slots)
+        if conc_k:
+            with self.status_lock:                      # shared across replicas; _progress does not hold it, live_line released it above
+                b = self.accounting.conc_stats.setdefault(conc_k, [0.0, 0, 0.0])
+                b[0] += run_total; b[1] += 1
+                if run_total > b[2]:
+                    b[2] = run_total
+        return ("[server] live | " + " | ".join(parts)
+                + (f" | k={conc_k}" if conc_k else "")
+                + f" | total {total:.0f}t/s")
 
     def _progress(self, last_print, every=1.0, st=None):
         """Print progress while a request runs: its prompt read, then the shared live line. The common case, nothing
@@ -2343,6 +2386,14 @@ class Service:
                                              ("prompt_ms", last.get("prompt_ms") or 0.0),
                                              ("decode_ms", last.get("decode_ms") or 0.0)):
                                 account.totals[key] += add
+                            # the averages pair tokens with the clock that timed them: a request without its DONE adds
+                            # tokens to the sums above but not to these, so they never mix the two
+                            if last.get("prompt_ms"):
+                                account.totals["read_ms"] += last["prompt_ms"]
+                                account.totals["read_tokens"] += max(0, seen - (last.get("reused") or 0))
+                            if last.get("decode_ms"):
+                                account.totals["dec_ms"] += last["decode_ms"]
+                                account.totals["dec_tokens"] += last.get("generated") or 0
                             account._save_totals()
                             if st.get("slot") is not None:
                                 self.slot_last[st["slot"]] = {"ctx": seen + n, "offered": last.get("drafts_offered"),
@@ -2622,6 +2673,14 @@ class Service:
                                              ("prompt_ms", last.get("prompt_ms") or 0.0),
                                              ("decode_ms", last.get("decode_ms") or 0.0)):
                                 account.totals[key] += add
+                            # the averages pair tokens with the clock that timed them: a request without its DONE adds
+                            # tokens to the sums above but not to these, so they never mix the two
+                            if last.get("prompt_ms"):
+                                account.totals["read_ms"] += last["prompt_ms"]
+                                account.totals["read_tokens"] += max(0, seen - (last.get("reused") or 0))
+                            if last.get("decode_ms"):
+                                account.totals["dec_ms"] += last["decode_ms"]
+                                account.totals["dec_tokens"] += last.get("generated") or 0
                             account._save_totals()
                             if st.get("slot") is not None:
                                 self.slot_last[st["slot"]] = {"ctx": seen + n, "offered": last.get("drafts_offered"),
