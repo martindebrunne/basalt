@@ -104,7 +104,6 @@ void last_look_dump(const char* why) {
 void Runtime::report_conversations(long long restored, double restored_ms) {
     if (!conversations) return;
     report_park_pool();
-<<<<<<< HEAD
     // The disk tier's figures ride along, under their own names: a write or a read that went to disk is not the RAM
     // tier's, and a counter that mixes them cannot tell a tier that is working from one that is refused.
     basalt::protocol::DiskFigures df;
