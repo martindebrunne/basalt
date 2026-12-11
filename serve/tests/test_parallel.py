@@ -41,6 +41,8 @@ ready = int(args[args.index("--ready") + 1]) if "--ready" in args else 4096
 MULTI = int(args[args.index("--multi") + 1]) if "--multi" in args else 3
 nopp = "--nopp" in args               # no PP lines while a prompt is read: a read beside the windows reports none
 bwait = int(args[args.index("--bwait") + 1]) if "--bwait" in args else 0   # admissions beside a running slot answered BWAIT
+gone = int(args[args.index("--gone") + 1]) if "--gone" in args else 0   # the first N held-prompt asks answer "the held prompt is gone"
+gone_pmatch = "--gone-pmatch" in args       # the first PMATCH answers it: the cap evicted the prompt before an attach
 STEP = 0.02
 s0 = "--slot0solo" in args           # slot 0 is the solo session: GEN copies the best slot's conversation over slot 0
 CH = 4096 if s0 else 32
@@ -179,6 +181,10 @@ while True:
             open(args[args.index("--log") + 1] + ".free", "a").write("PFREE\n")
         continue
     if line.startswith("PMATCH "):
+        if gone_pmatch:
+            gone_pmatch = False
+            print("ERR the held prompt is gone", flush=True)   # the engine's PMATCH path, without the GEN prefix
+            continue
         pids = prompts[int(line.split()[1])]
         pairs = " ".join(f"{match(b, pids)}:{len(held_slot.get(b, []))}" for b in range(fit))
         print(f"PMATCH {line.split()[1]} {pairs}".rstrip(), flush=True)
@@ -190,6 +196,10 @@ while True:
         bslot = slot if f[0] == "BGEN" else None      # SGEN: a solo run on that slot's own state
         ids = f[-1].split(",")
         if f[-1].startswith("#"):                 # a held prompt, then the ids this run adds after it
+            if gone > 0:
+                gone -= 1
+                print("ERR bad request: the held prompt is gone", flush=True)
+                continue
             hh, _, more = f[-1][1:].partition("+")
             ids = [str(x) for x in prompts[int(hh)]] + [x for x in more.split(",") if x]
         if slot is not None:
@@ -380,7 +390,7 @@ class ParallelService(unittest.TestCase):
 
     def start(self, slots, fit=None, slot_cache=False, fail=False, ready=None, multi=None, drafts=False, counts=False,
               nopp=False, reuse=False, slot0_solo=False, solo_any=False, pms=False, windows=False, bwait=0,
-              continuous=False, share_head=False):
+              continuous=False, share_head=False, gone=0, gone_pmatch=False):
         self.tmp = tempfile.TemporaryDirectory()
         script = Path(self.tmp.name) / "fake_engine.py"
         script.write_text(FAKE_BATCH, encoding="utf-8")
@@ -402,6 +412,8 @@ class ParallelService(unittest.TestCase):
         extra += ["--bwait", str(bwait)] if bwait else []
         extra += ["--continuous"] if continuous else []
         extra += ["--share-head"] if share_head else []
+        extra += ["--gone", str(gone)] if gone else []
+        extra += ["--gone-pmatch"] if gone_pmatch else []
         with mock.patch.object(subprocess, "Popen",
                                lambda cmd, **kw: real([sys.executable, str(script), *cmd[1:]], **kw)):
             self.engine = ProcessEngine("basalt", extra)
@@ -439,6 +451,18 @@ class ParallelService(unittest.TestCase):
             time.sleep(0.02)
         self.assertEqual(freed.read_text().split(), ["PFREE"])
         self.assertEqual([x.split()[0] for x in self.log.read_text().splitlines()], ["GEN"])
+
+    def test_an_evicted_held_prompt_is_held_again_and_the_ask_repeated(self):
+        """The cap evicts the oldest held prompt: a request whose prompt went answers "the held prompt is gone"
+        at its ask, holds it again, and the run completes on the new handle."""
+        self.start(2, gone=1)
+        self.assertEqual(self.chat("hello")["choices"][0]["message"]["content"], "ok, done.")
+
+    def test_an_evicted_held_prompt_is_held_again_before_the_attach(self):
+        """The same eviction before an attach: PMATCH answers gone, the request holds the prompt again and
+        re-meets the slots once, then the run completes."""
+        self.start(2, gone_pmatch=True)
+        self.assertEqual(self.chat("hello")["choices"][0]["message"]["content"], "ok, done.")
 
     def test_a_prompt_over_the_context_is_refused_before_the_stream_starts(self):
         self.start(2, ready=1024)

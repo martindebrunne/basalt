@@ -740,6 +740,14 @@ private:
     double bt_gap{}, bt_up{};
     struct DispSnap { double wait = 0, pool = 0, host = 0, plan = 0, actq = 0, jobs = 0, run = 0; int64_t misses = 0, entries = 0, hits = 0, pcie = 0, peer = 0; } bt_ds{};   ///< the dispatch counters at the last window report
     int slots_running_ = 1;            ///< the slots of the last round
+    // the decode pressure for the adaptive park (program/serve/park_grace.hpp): the CPU experts per layer-window
+    // over the last 256 windows, all slots together, and when it was sampled
+    double pressure_ = 0;
+    Clock::time_point pressure_at_{};
+    double decode_pressure() const;
+    // above the worst-case 256-window sampling cadence under thrash (a slow window would otherwise outlast it,
+    // and the signal would die between samples when the contention is worst)
+    static constexpr double kPressureFreshS = 120.0;   ///< a sample older than this (no window ran for it) is stale
 
     int init_prompt();
     int init_verify();

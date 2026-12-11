@@ -111,7 +111,7 @@ Result Engine::slot_kv_back(int b, int64_t positions) {
                 if (before[(size_t) j] < 0) continue;
                 std::string re;
                 if (!kv_release_side(kv_side(j), stage_state((size_t) j, b), before[(size_t) j], re, false))
-                    basalt::log::warn("basalt serve", "elastic KV: %s", re.c_str());
+                    basalt::log::warn("basalt serve", "%s", re.c_str());
             }
             if (!stages.empty()) regrow_due_ = true;   // a split side that fell short is mapped again later
             kv_short = short_now;
@@ -149,7 +149,7 @@ void Engine::slot_kv_trim(int b, int64_t positions) {
         basalt::core::SessionState& u = stage_state((size_t) k, b);
         const int64_t keep = positions <= 0 ? 0 : o.batch > 0 ? cells_needed(u, positions) : positions + kKvGrowCells;
         if (!kv_release_side(kv_side(k), u, keep, e, false, positions <= 0 && b > 0))
-            basalt::log::warn("basalt serve", "elastic KV: %s", e.c_str());
+            basalt::log::warn("basalt serve", "%s", e.c_str());
     }
     regrow_due_ = true;
 }

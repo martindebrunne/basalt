@@ -18,6 +18,13 @@ uint64_t Engine::row_hash(int c, int t) {
     return h;
 }
 
+// The decode pressure the adaptive park reads (program/serve/park_grace.hpp): the last sample, or 0 once no
+// window has run for kPressureFreshS - a past tug-of-war's figure must not park a fresh conversation.
+double Engine::decode_pressure() const {
+    if (pressure_at_ == Clock::time_point{}) return 0.0;
+    return std::chrono::duration<double>(Clock::now() - pressure_at_).count() <= kPressureFreshS ? pressure_ : 0.0;
+}
+
 // Before each round of the shared engine: the adaptive tier follows what all the slots' rows route (a round every
 // --adapt-every windows).  Its steps are taken once their copies are done; the copies out of the RAM tier (which may read the
 // experts file) are queued from a worker thread beside the windows, so no window waits for one.
@@ -56,10 +63,14 @@ bool Engine::round_begin(int running, std::string& e) {
             const double L = (double) g.n_layers;
             basalt::log::info("basalt batch", "per window: GPU-reach wait %.2f ms, host per layer %.2f ms (plan %.2f, activations %.2f, jobs %.2f, CPU run %.2f), stage %.2f; "
                               "per layer: %.2f CPU experts (%.2f entries), %.2f VRAM hits, %.2f over PCIe, %.2f on the peer GPU; staged copies %.1f GB/s measured",
-                              (n1.wait - bt_ds.wait) / w, (n1.pool - bt_ds.pool) / w, (n1.plan - bt_ds.plan) / w, (n1.actq - bt_ds.actq) / w,
-                              (n1.jobs - bt_ds.jobs) / w, (n1.run - bt_ds.run) / w, (n1.host - bt_ds.host) / w,
-                              (double) (n1.misses - bt_ds.misses) / (w * L), (double) (n1.entries - bt_ds.entries) / (w * L),
-                              (double) (n1.hits - bt_ds.hits) / (w * L), (double) (n1.pcie - bt_ds.pcie) / (w * L), (double) (n1.peer - bt_ds.peer) / (w * L), link_gbps_);
+                          (n1.wait - bt_ds.wait) / w, (n1.pool - bt_ds.pool) / w, (n1.plan - bt_ds.plan) / w, (n1.actq - bt_ds.actq) / w,
+                          (n1.jobs - bt_ds.jobs) / w, (n1.run - bt_ds.run) / w, (n1.host - bt_ds.host) / w,
+                          (double) (n1.misses - bt_ds.misses) / (w * L), (double) (n1.entries - bt_ds.entries) / (w * L),
+                          (double) (n1.hits - bt_ds.hits) / (w * L), (double) (n1.pcie - bt_ds.pcie) / (w * L), (double) (n1.peer - bt_ds.peer) / (w * L), link_gbps_);
+            // the decode pressure for the adaptive park: the CPU experts per layer-window over these windows, all
+            // slots together (the same figure the report line prints)
+            pressure_ = (double) (n1.misses - bt_ds.misses) / (w * L);
+            pressure_at_ = Clock::now();
             bt_ds = n1;
         }
         const std::string pr = ver.profile_report();   // --profile: the window's GPU stages
@@ -132,11 +143,21 @@ bool Engine::round_begin(int running, std::string& e) {
         ba_ms += std::chrono::duration<double, std::milli>(Clock::now() - ta).count();
         if (ba_win % 2000 == 0 && ba_win > 0) {   // the swap rate and the hit rate over the last 2000 windows
             const int64_t h = drive.d.cache_hits, m = drive.d.multi_misses;
+            // the digest: what the slots back and the caches hold now, on the main card (a split's stages are not
+            // in it); the figures are per window, so the idle gaps between them are not in it
+            std::string backed;
+            if (!bslot_ss.empty())
+                for (size_t b = 0; b < bslot_ss[0].size(); ++b) {
+                    if (b) backed += ",";
+                    backed += std::to_string(basalt::core::session_kv_cells(*bslot_ss[0][b]));
+                }
             basalt::log::info("basalt batch adapt", "window %lld: %lld swaps in %lld rounds, VRAM hits %.2f and CPU "
-                                 "experts %.2f per layer-window, %lld rounds ranked during the drafts", (long long) ba_win,
+                                 "experts %.2f per layer-window, %lld rounds ranked during the drafts; KV cells backed "
+                                 "per slot [%s], expert cache %lld slots, peer %lld", (long long) ba_win,
                          (long long) (ba_swaps - ba_swaps_l), (long long) (ba_rounds - ba_rounds_l),
                          (double) (h - ba_h_l) / (2000.0 * g.n_layers), (double) (m - ba_m_l) / (2000.0 * g.n_layers),
-                         (long long) (ba_ahead - ba_ahead_l));
+                         (long long) (ba_ahead - ba_ahead_l), backed.c_str(), (long long) xcache.slots(),
+                         (long long) peer.cache().slots());
             ba_swaps_l = ba_swaps; ba_rounds_l = ba_rounds; ba_h_l = h; ba_m_l = m; ba_ahead_l = ba_ahead;
         }
     } else if (multi_gpu && !drive.d.usage.empty() && o.adapt_every > 0) {
