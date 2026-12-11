@@ -161,6 +161,7 @@ void QfnEngine::room_take() {
     // a prompt's loan is out between its parts: its experts are not home yet, so regrow waits (regrow_due_ stays set)
     for (const PfPart& p : pf_parts)
         if (!stages.empty() && !p.lent.empty()) return;
+    if (xq_stage != 0 || ba_job || xq_unsettled) return;   // the adaptive round's copies own their slots too: regrow after they land and join (regrow_due_ stays set)
     bool all = true;
     for (int k = 0; k <= (int) stages.size(); ++k) {
         std::string e;

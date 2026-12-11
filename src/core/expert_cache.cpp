@@ -291,6 +291,7 @@ bool ExpertCache::grow(int64_t want_bytes, std::string& err) {
         err = "the expert cache is not segmented (the engine needs --vram-elastic)";
         return false;
     }
+    const int64_t mapped_before = mapped_segs_;
     while (mapped_segs_ < (int64_t) segs_.size() &&
            seg_off_[(size_t) mapped_segs_] + seg_size_[(size_t) mapped_segs_] <= want_bytes) {
         const size_t i = (size_t) mapped_segs_;
@@ -304,6 +305,11 @@ bool ExpertCache::grow(int64_t want_bytes, std::string& err) {
         ++mapped_segs_;
     }
     live_slots_ = slots_within(mapped_bytes());
+    // Fence the fresh mappings before the callers write them: the regrow's refill and the rounds' copies touch the
+    // new tail right after, and shrink waits for the device before it unmaps (above).  Ordering only — a fault here
+    // is a prior one and surfaces at the next sync.  Only real mappings need it: a grow that mapped nothing has
+    // nothing new to fence.
+    if (mapped_segs_ != mapped_before) (void) cudaDeviceSynchronize();
     return true;
 }
 
