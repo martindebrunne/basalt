@@ -770,7 +770,8 @@ def build_parser() -> argparse.ArgumentParser:
                          "models <config>.totals.<model>.json, the name lowercased with spaces dropped; "
                          "'none' disables)")
     ap.add_argument("--totals-reset", action="store_true",
-                    help="reset the persistent counters: move the current file to .prev.json and start fresh")
+                    help="reset the persistent counters: move the current file to .prev.json and start fresh, "
+                         "the throughput-by-concurrency buckets included")
     ap.add_argument("--cost-in", type=cost_rate, default=0, metavar="USD",
                     help="price per million input tokens in US dollars (default 0)")
     ap.add_argument("--cost-out", type=cost_rate, default=0, metavar="USD",

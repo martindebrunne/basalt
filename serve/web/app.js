@@ -615,10 +615,10 @@ function concurrencyPane(cs) {
       + `<td class="r">${num(c.max) ? c.max.toFixed(0) : "-"}</td><td class="r">${fmt(c.n)}</td></tr>`;
   }).join("");
   return `<h3>Throughput by concurrency</h3>`
-    + `<p class="cap">Max total decode: <b>${num(cs[peakK].max) ? cs[peakK].max.toFixed(0) : "-"} t/s</b> (a max over every concurrency), the best single 2 s poll of the summed decode rate, one request alone or several added together, since the engine last loaded.</p>`
+    + `<p class="cap">Max total decode: <b>${num(cs[peakK].max) ? cs[peakK].max.toFixed(0) : "-"} t/s</b> (a max over every concurrency), the best single 2 s poll of the summed decode rate, one request alone or several added together, over the totals window.</p>`
     + `<table class="mini"><thead><tr><th>At once</th>`
     + `<th class="r">Avg total t/s</th><th class="r">Avg each t/s</th><th class="r">Peak t/s</th><th class="r">Samples</th></tr></thead><tbody>${rows}</tbody></table>`
-    + `<p class="cap">Decode throughput (tokens per second), sampled every 2 s while generating, grouped by how many decode slots the engine occupied at once, since the engine last loaded. That count is the distinct batch slots decoding, up to the engine's batch; a slot shared by several requests counts once; the waiting requests are the Requests tab's queue figure. Each column names its type: Avg total is the MEAN summed decode rate of the requests decoding on those slots; Avg each is that mean divided by the occupied slots; Peak is the BEST single 2 s poll at that concurrency; Samples is how many polls fed it. A peak is the best 2 s poll, not an instant. The star marks the concurrency with the highest Avg total.</p>`;
+    + `<p class="cap">Decode throughput (tokens per second), sampled every 2 s while generating, grouped by how many decode slots the engine occupied at once, over the totals window. That count is the distinct batch slots decoding, up to the engine's batch; a slot shared by several requests counts once; the waiting requests are the Requests tab's queue figure. Each column names its type: Avg total is the MEAN summed decode rate of the requests decoding on those slots; Avg each is that mean divided by the occupied slots; Peak is the BEST single 2 s poll at that concurrency; Samples is how many polls fed it. A peak is the best 2 s poll, not an instant. The star marks the concurrency with the highest Avg total.</p>`;
 }
 
 /* ---- Hardware: 1-2 cards get the rich columns, 3-4 the compact ones, 5+ a table; the System column at the right ---- */

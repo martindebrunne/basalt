@@ -243,7 +243,7 @@ class Service:
         self.waiting: dict[int, dict] = {}              # single stream: requests waiting for the turn
         self.best: dict[str, dict] = {}                 # fastest whole request of this engine: "decode", "prefill"
         self._best_gen = getattr(self.engine, "gen", 0)  # the engine process the figures came from
-        self.conc_stats: dict[int, list] = {}           # aggregate decode rate sampled by how many decode slots the engine decodes on: k -> [sum, count, max]; shared on accounting, reset with the engine gen
+        self.conc_stats: dict[int, list] = {}           # aggregate decode rate sampled by how many decode slots the engine decodes on: k -> [sum, count, max]; shared on accounting, kept with the totals file
         self.history = collections.deque(maxlen=500)    # finished requests, newest last
         self.requests_done = 0                           # finished requests since start
         from serve.totals import totals_zero
@@ -299,7 +299,7 @@ class Service:
         restored from the file only when the CLI did not explicitly set it."""
         if not self.totals_path:
             return
-        from serve.totals import totals_load_file, totals_add_saved
+        from serve.totals import totals_load_file, totals_add_saved, totals_add_conc
         saved = totals_load_file(self.totals_path)
         if saved:
             with self.status_lock:
@@ -312,6 +312,9 @@ class Service:
                     self.requests_done = merged["requests"]
                 if "since" in merged:
                     self.started_at = merged["since"]
+                conc = saved.get("conc_stats")
+                if isinstance(conc, dict):              # the scaling buckets close the same window as the counters
+                    self.accounting.conc_stats = totals_add_conc(conc, self.accounting.conc_stats)
             cli_set = pricing_cli or set()
             field_to_cli = {"cost_input_per_million": "cost_in",
                             "cost_output_per_million": "cost_out",
@@ -328,7 +331,7 @@ class Service:
         """Write the lifetime counters to disk after a request finishes.  Call with status_lock held."""
         if not self.totals_path or self._totals_broken:
             return
-        from serve.totals import totals_write_file, totals_with_cost
+        from serve.totals import totals_write_file, totals_with_cost, totals_conc_of
         try:
             snap = {"since": int(self.started_at), "requests": self.requests_done, **self.totals}
             totals_with_cost(snap, self.cost_input_per_million, self.cost_output_per_million,
@@ -337,6 +340,7 @@ class Service:
             # file so it does not override "same as input" on reload.
             snap["cost_cache_write_per_million"] = self.cost_cache_write_per_million
             snap["cost_cache_hit_per_million"] = self.cost_cache_hit_per_million
+            snap["conc_stats"] = totals_conc_of(self.accounting.conc_stats)
             totals_write_file(self.totals_path, snap)
         except OSError as e:
             if not self._totals_broken:
@@ -1239,7 +1243,6 @@ class Service:
         gen = getattr(self.engine, "gen", self._best_gen)
         if gen != self._best_gen:
             self._best_gen, self.best = gen, {}
-            self.accounting.conc_stats = {}         # the scaling figures are facts about the engine too: a restarted engine starts its own
 
     def _note_best(self, r: dict) -> None:
         """Keep finished request `r` as the best decode or prefill when it is the fastest big enough one.

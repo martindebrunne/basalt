@@ -791,6 +791,7 @@ def make_handler(target: Service | Router):
                         shown.totals = totals_zero()
                         shown.requests_done = 0
                         shown.started_at = time.time()
+                        shown.accounting.conc_stats = {}      # the scaling buckets close the window with the counters
                         shown._save_totals()
                     self._json(200, {"status": "reset", "previous": str(prev) if prev else None})
                     return

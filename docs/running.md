@@ -138,7 +138,7 @@ header. The top of the page always shows:
 Under it, five tabs (keys `1` to `5`, `L` for the logs, or `#tab=req|perf|slots|hw|logs` in the address):
 
 - Requests: the queue, the recent requests and the tokens-per-request chart.
-- Performance: the totals (`totals`), the throughput by concurrency (sampled from the live decode), the last request, the best
+- Performance: the totals (`totals`), the throughput by concurrency (sampled from the live decode, kept over the totals window), the last request, the best
   since the engine last loaded and the conversation cache (`conversation`: `parked`, `bytes`, `evictions`, `refused`, `restored`, `restored_ms`).
 - Slots: a card per slot with its current request, or for an idle slot its last one, its context and its drafting; past four
   slots, compact rows. With no model loaded the cards stay, empty.
