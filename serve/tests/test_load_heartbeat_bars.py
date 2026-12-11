@@ -26,7 +26,7 @@ class Tty(io.StringIO):
 def narrate(log: Path, out, **kw):
     done = threading.Event()
     t = threading.Thread(target=narrate_start, args=(str(log), 0, done),
-                         kwargs={"heartbeat": 0.5, "out": out, "gpus": [0], **kw}, daemon=True)
+                         kwargs={"heartbeat": 0.5, "out": out, **kw}, daemon=True)
     t.start()
     return t, done
 
@@ -274,7 +274,7 @@ class TerminalRates(unittest.TestCase):
             log.touch()
             done = threading.Event()
             t = threading.Thread(target=narrate_start, args=(str(log), 0, done),
-                                 kwargs={"out": out, "gpus": [0, 1]}, daemon=True)
+                                 kwargs={"out": out}, daemon=True)
             t.start()
             with open(log, "a") as f:
                 f.write(f"basalt load: total {self.SIZE}\n")

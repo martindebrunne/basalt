@@ -250,11 +250,13 @@ bool Engine::move_routed_below(int64_t first, const char* why, std::string& e,
         e = "moving experts out of the cache's tail: the device reported an error";
         return false;
     }
-    const std::string ram_note = from_ram > 0 ? std::to_string(from_ram) + " from RAM, " : std::string();
-    basalt::log::info("basalt batch", "%s: %lld of the %lld routed experts in the cache's last %lld slots moved "
-                         "below them (%s%.1f ms)", why, (long long) moved, (long long) routed,
-                 (long long) (xcache.slots() - first), ram_note.c_str(),
-                 std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
+    if (moved > 0) {   // a no-op move says nothing: the line is for the experts that moved
+        const std::string ram_note = from_ram > 0 ? std::to_string(from_ram) + " from RAM, " : std::string();
+        basalt::log::info("basalt batch", "%s: %lld of the %lld routed experts in the cache's last %lld slots moved "
+                             "below them (%s%.1f ms)", why, (long long) moved, (long long) routed,
+                     (long long) (xcache.slots() - first), ram_note.c_str(),
+                     std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
+    }
     return true;
 }
 
