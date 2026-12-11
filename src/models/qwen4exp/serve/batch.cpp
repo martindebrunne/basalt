@@ -20,7 +20,7 @@ uint64_t Engine::row_hash(int c, int t) {
 
 // The decode pressure the adaptive park reads (program/serve/park_grace.hpp): the last sample, or 0 once no
 // window has run for kPressureFreshS - a past tug-of-war's figure must not park a fresh conversation.
-double QfnEngine::decode_pressure() const {
+double Engine::decode_pressure() const {
     if (pressure_at_ == Clock::time_point{}) return 0.0;
     return std::chrono::duration<double>(Clock::now() - pressure_at_).count() <= kPressureFreshS ? pressure_ : 0.0;
 }
