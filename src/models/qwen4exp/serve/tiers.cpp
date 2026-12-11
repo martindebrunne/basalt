@@ -5,16 +5,32 @@
 
 namespace basalt::models::qwen4exp::serve {
 
-namespace {
-bool sync_event(cudaEvent_t ev, const char* what) {
+// A sticky illegal access surfaces at the FIRST sync after it — settle, advance or p2p — so the sync that
+// names it is not necessarily the one that faulted.  On a failure, dump the round's swaps in flight and the
+// churn counters so the next crash names its culprit; the cost is the failure path only.
+bool QfnEngine::sync_event(cudaEvent_t ev, const char* what) {
     const cudaError_t e = cudaEventSynchronize(ev);
-    if (e != cudaSuccess) {
-        basalt::log::error("basalt serve", "%s: %s", what, cudaGetErrorString(e));
-        return false;
+    if (e == cudaSuccess) return true;
+    basalt::log::error("basalt serve", "%s: %s", what, cudaGetErrorString(e));
+    std::string swaps;
+    for (size_t i = 0; i < xq.size() && i < 16; ++i) {
+        const XSwap& x = xq[i];
+        if (i) swaps += "; ";
+        swaps += "layer " + std::to_string(x.layer) + " in " + std::to_string(x.in) + " out " +
+                 std::to_string(x.out) + " slot " + std::to_string(x.slot) +
+                 (x.xchg ? " xchg" : "") + (x.p2p ? " p2p" : "");
     }
-    return true;
+    if (xq.size() > 16) swaps += "; ...";
+    basalt::log::error("basalt serve",
+                       "%s fault context: %zu swap(s) in flight [%s]; xq_swapped=%lld xq_noplace=%lld "
+                       "ba_swaps=%lld ba_rounds=%lld kv_moves=%lld vram_evicted=%zu; "
+                       "expert cache %lld of %lld slots, %lld MiB mapped",
+                       what, xq.size(), swaps.c_str(), (long long) xq_swapped, (long long) xq_noplace,
+                       (long long) ba_swaps, (long long) ba_rounds, (long long) kv_moves,
+                       vram_evicted.size(), (long long) xcache.slots(), (long long) xcache.full_slots(),
+                       (long long) (xcache.mapped_bytes() >> 20));
+    return false;
 }
-}  // namespace
 
 // Seeds the adaptive tier's usage counts from the routing of the prompt just read, so the first adaptation rounds
 // of a request already move the experts the new topic uses toward the GPUs.  The earlier usage decays to kSeedKeep and

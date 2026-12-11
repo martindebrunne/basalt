@@ -255,6 +255,15 @@ bool ExpertCache::shrink(int64_t keep_bytes, std::string& err) {
         err = std::string("the device failed before the cache shrank: ") + cudaGetErrorString(cudaGetLastError());
         return false;
     }
+    // The boundary a concurrent reader must see DURING the unmap loop below.  live_slots_ used to move only
+    // after it, so the overlapped read thread — its slot_of (prefill/cpu_experts.cpp) and the device_slot
+    // checks behind it gate on live_slots_ — could still be handed a slot whose segment was being unmapped in
+    // that window.  Set it first; the post-loop update recomputes the same value and the failure path corrects
+    // it to the partial boundary.
+    // Residual, left for the fault dump to weigh: a pointer captured before this write and dereferenced after
+    // the unmap, and the device residency table stale until the caller's res_upload after the sweep.
+    const int64_t kept_bytes = keep > 0 ? seg_off_[(size_t) keep - 1] + seg_size_[(size_t) keep - 1] : 0;
+    live_slots_ = slots_within(kept_bytes);
     for (int64_t i = mapped_segs_ - 1; i >= keep; --i) {
         if (!vmm::unmap(base_ + seg_off_[(size_t) i], (uint64_t) seg_size_[(size_t) i], segs_[(size_t) i])) {
             err = "the driver refused to release an expert-cache segment";

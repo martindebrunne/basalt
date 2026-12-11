@@ -505,6 +505,7 @@ private:
     bool xq_round();
     bool xq_advance(bool wait);
     bool xq_drain();
+    bool sync_event(cudaEvent_t ev, const char* what);
     void save_profile(const char* why);
     void make_view(basalt::core::SessionState& v, int b, size_t stage = 0);
     int32_t loan_plan(const PfPart& p, int64_t live, int64_t& chunk);
