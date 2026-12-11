@@ -58,26 +58,35 @@ bool QfnEngine::sync_event(cudaEvent_t ev, const char* what) {
             dres = "d_res gone homes=" + std::to_string(d_gone) + ", stale=" + std::to_string(d_stale);
         }
     }
-    // KV cells backed per slot, as the batch digest reports them: 0 on the preempted slot is expected; 0 on a
-    // DECODING slot is the signal that its KV left VRAM under a window.
+    // KV cells backed per slot, each tagged with its engine-local state: B backed, S the signal (backed yet 0 cells —
+    // its KV left VRAM under a window), G given back / preempted and I idle (both expected at 0).
     std::string kv;
     if (!bslot_ss.empty()) {
         for (size_t b = 0; b < bslot_ss[0].size(); ++b) {
             if (b) kv += ",";
-            kv += std::to_string(basalt::core::session_kv_cells(*bslot_ss[0][b]));
+            const int64_t cells = basalt::core::session_kv_cells(*bslot_ss[0][b]);
+            const uint8_t st = (size_t) b < slot_kv_state_.size() ? slot_kv_state_[b] : 0;
+            kv += std::to_string(cells);
+            kv += cells > 0 ? 'B' : st == 1 ? 'S' : st == 2 ? 'G' : 'I';
         }
     }
+    // The beside worker's flag (batch_capture_held is set around the read_beside wait window, after the worker
+    // launches and before the join) paired with this thread's identity: on the read_beside thread itself the flag is
+    // trivially set, so the pair says whose dump this is.
+    const int beside_worker = basalt::model::batch_capture_held().load() ? 1 : 0;
+    const unsigned long long thread_id = (unsigned long long) std::hash<std::thread::id>{}(std::this_thread::get_id());
     basalt::log::error("basalt serve",
                        "%s fault context: %zu swap(s) in flight [%s]; xq_swapped=%lld xq_noplace=%lld "
                        "ba_swaps=%lld ba_rounds=%lld kv_moves=%lld vram_evicted=%zu; "
-                       "expert cache %lld of %lld slots, %lld MiB mapped, planned at %lld; "
+                       "expert cache %lld of %lld slots, %lld MiB mapped, planned at %lld, d_res uploaded at %lld; "
                        "host_res gone homes=%zu; %s; residency_pending=%d; xq_stage=%d; "
-                       "KV cells backed per slot [%s]",
+                       "beside worker active=%d on thread %llu; KV cells backed per slot [%s]",
                        what, xq.size(), swaps.c_str(), (long long) xq_swapped, (long long) xq_noplace,
                        (long long) ba_swaps, (long long) ba_rounds, (long long) kv_moves,
                        vram_evicted.size(), (long long) xcache.slots(), (long long) xcache.full_slots(),
-                       (long long) (xcache.mapped_bytes() >> 20), (long long) xq_plan_slots_,
-                       gone, dres.c_str(), (int) loan_return_.residency_pending, xq_stage, kv.c_str());
+                       (long long) (xcache.mapped_bytes() >> 20), (long long) xq_plan_slots_, (long long) d_res_slots_,
+                       gone, dres.c_str(), (int) loan_return_.residency_pending, xq_stage,
+                       beside_worker, thread_id, kv.c_str());
     return false;
 }
 
@@ -180,6 +189,7 @@ void QfnEngine::res_upload() {
         const basalt::core::OnDevice on(st->dev);
         res_put(st->d_res);
     }
+    d_res_slots_ = xcache.slots();   // the cache bound this upload mirrored: the fault dump weighs a stale device table against it
 }
 
 // the peer tiers take the next most-routed CPU misses: each passes over what the primary (r0) or another tier

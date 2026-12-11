@@ -163,7 +163,9 @@ void QfnEngine::warm_prompt_path(QfnSession& s) {
         bool ok = kb.ok() && s.prefill_chunk(r).ok();
         s.end_prompt();
         std::string ke;
-        return kv_release(slot_state(0), cells0, ke) && ok;   // the slot's cells back to what the start gave it
+        const bool released = kv_release(slot_state(0), cells0, ke);   // the slot's cells back to what the start gave it
+        note_slot_kv(0, 2);   // the warm gave its cells back (cells0 is 0 at a cold start): slot 0 is idle, not the signal
+        return released && ok;
     };
     const int64_t cap = o.max_context - 2;   // (the slot's cells end there)
     const int64_t n1 = std::min<int64_t>(o.prefill_chunk + 1, cap), n2 = std::min<int64_t>(o.prefill_chunk / 2 + 257, cap);

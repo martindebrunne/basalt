@@ -41,6 +41,14 @@ void QfnEngine::make_view(basalt::core::SessionState& v, int b, size_t stage) {
     v.ple.prev = v.ple_prev;
 }
 
+// The fault dump's per-slot KV state: sizes slot_kv_state_ on demand, then records `state` for slot b (0 never
+// backed, 1 backed, 2 given back). A slot the dump shows at state 1 with 0 cells is the signal its KV left VRAM.
+void QfnEngine::note_slot_kv(int b, uint8_t state) {
+    if (bslot_ss.empty() || (size_t) b >= bslot_ss[0].size()) return;
+    if (slot_kv_state_.size() < bslot_ss[0].size()) slot_kv_state_.assign(bslot_ss[0].size(), 0);
+    slot_kv_state_[(size_t) b] = state;
+}
+
 // a request that starts at position 0 finds the slot's state as a new sequence's: zeroed, on every stage
 bool QfnEngine::zero_slot(int b, std::string& e) {
     // the windows' deferred commit lands before the slot is zeroed: a bound slot's, or the main session's without slot sessions
@@ -64,6 +72,7 @@ bool QfnEngine::zero_slot(int b, std::string& e) {
         solo_bound_->ple_token = -1;
     }
     if (df_on) dflash2.forget_before(b, 0);
+    note_slot_kv(b, 2);   // a new sequence's state: the slot's KV is given back until it is backed again
     return true;
 }
 
@@ -93,7 +102,7 @@ Result QfnEngine::slot_kv_back(int b, int64_t positions) {
     const int n_sides = (int) stages.size() + 1;   // side 0 is CUDA0, k >= 1 the stages
     if (stages.empty()) {   // one card: no side to agree with, so no vectors unless a grow is due
         basalt::core::SessionState& u = stage_state((size_t) 0, b);
-        if (cells_needed(u, positions) <= basalt::core::session_kv_cells(u)) return {};
+        if (cells_needed(u, positions) <= basalt::core::session_kv_cells(u)) { note_slot_kv(b, 1); return {}; }
     }
     std::vector<int64_t> before((size_t) n_sides, -1);   // cells each side's slot held before its fit; -1: no grow due there
     std::vector<bool> fresh((size_t) n_sides, false);
@@ -136,6 +145,7 @@ Result QfnEngine::slot_kv_back(int b, int64_t positions) {
     }
     for (int k = 0; k < n_sides; ++k)
         if (fresh[(size_t) k]) basalt::core::slot_state_remap(stage_state((size_t) k, b));
+    note_slot_kv(b, 1);
     return {};
 }
 
@@ -150,6 +160,7 @@ void QfnEngine::slot_kv_trim(int b, int64_t positions) {
         if (!kv_release_side(kv_side(k), u, keep, e, false, positions <= 0 && b > 0))
             basalt::log::warn("basalt serve", "%s", e.c_str());
     }
+    if (positions <= 0) note_slot_kv(b, 2);   // keep=0: the slot's KV is given back (preempted) until it is backed again
     regrow_due_ = true;
 }
 

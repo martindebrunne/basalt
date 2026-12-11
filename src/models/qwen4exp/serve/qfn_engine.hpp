@@ -324,6 +324,8 @@ private:
     int64_t xq_plan_slots_{};   // the cache boundary when the round in flight was planned; the fault dump names it against the boundary at the fault
     int xq_stage{};
     bool xq_saturated{};
+    int64_t d_res_slots_{-1};            ///< the expert cache's slot count when d_res was last uploaded (res_upload): the fault dump weighs a stale device table against it beside `planned at`
+    std::vector<uint8_t> slot_kv_state_; ///< per batch slot, for the fault dump: 0 = never backed (idle), 1 = KV backed, 2 = given back (preempted/zeroed); a slot at 1 with 0 cells is the signal its KV left VRAM under a window
     // since the start: the swaps the rounds queued, and those a round left for a later one (no free RAM place)
     std::atomic<uint64_t> adapt_in_bytes{}, adapt_out_bytes{}, adapt_worker_ns{};
     int64_t xq_swapped{};
@@ -644,6 +646,7 @@ private:
     bool zero_slot(int b, std::string& e);
     basalt::model::Result slot_kv_back(int b, int64_t positions);
     void slot_kv_trim(int b, int64_t positions);
+    void note_slot_kv(int b, uint8_t state);   ///< the fault dump's per-slot KV state (sizes slot_kv_state_ on demand)
     void room_take();
     uint64_t slot_room_wanted(int b, int64_t positions);
     uint64_t read_room_wanted(int64_t tokens);   ///< qfn_read.cpp: what a read of `tokens` lacks for buffers of its own
