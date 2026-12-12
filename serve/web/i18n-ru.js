@@ -26,7 +26,6 @@ window.BASALT_LOCALES.ru = {
   "experts.onTheGpu": "На GPU",
   "experts.slowerDecode": "медленный декод",
   "tabs.requests": "Запросы",
-  "tabs.performance": "Производительность",
   "tabs.stats": "Статистика",
   "tabs.slots": "Слоты",
   "tabs.oneActive": "1 активен",

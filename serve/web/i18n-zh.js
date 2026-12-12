@@ -26,7 +26,6 @@ window.BASALT_LOCALES.zh = {
   "experts.onTheGpu": "在 GPU 上",
   "experts.slowerDecode": "解码较慢",
   "tabs.requests": "请求",
-  "tabs.performance": "性能",
   "tabs.stats": "统计",
   "tabs.slots": "槽",
   "tabs.oneActive": "1 个活动",

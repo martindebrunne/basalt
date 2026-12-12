@@ -471,8 +471,8 @@ function drawWeights(eng, wmap) {
   $("#exp-map").title = BTI18N.t('experts.weightsMapTitle');
 }
 
-/* ---- tabs: Requests | Performance | Stats | Slots | Hardware | Logs (keys 1-5 and L; #tab=req|perf|stats|slots|hw|logs opens one) ---- */
-const TABS = ["req", "perf", "stats", "slots", "hw", "logs"];
+/* ---- tabs: Requests | Stats | Slots | Hardware | Logs (keys 1-5 and L; #tab=req|stats|slots|hw|logs opens one) ---- */
+const TABS = ["req", "stats", "slots", "hw", "logs"];
 const fromHash = (/tab=(\w+)/.exec(location.hash) || [])[1];
 let tab = (t => TABS.includes(t) ? t : "req")(fromHash || storeGet("basalt.tab3"));
 function setTab(t) {
@@ -492,7 +492,6 @@ function drawTabs(live, reqs, slots, total, G) {
   const n = live.queued || 0, active = slots.filter(s => s.is_processing).length;
   // while a slot runs, busy over all; otherwise the slot count, in grey
   const T = [["req", BTI18N.t('tabs.requests'), n ? BTI18N.t('tabs.queuedBadge', { n }) : reqs.length ? String(reqs.length) : "", n ? "hot" : ""],
-    ["perf", BTI18N.t('tabs.performance'), "", ""],
     ["stats", BTI18N.t('tabs.stats'), "", ""],
     ["slots", BTI18N.t('tabs.slots'), active ? (total > 1 ? BTI18N.t('tabs.activeOf', { active, total }) : BTI18N.t('tabs.oneActive')) : total > 1 ? "" : BTI18N.t('tabs.oneSlot'), active ? "hot" : ""],
     ["hw", BTI18N.t('tabs.hardware'), G.length ? BTI18N.t(G.length === 1 ? 'tabs.gpuOne' : 'tabs.gpus', { n: G.length }) : "", ""],
@@ -659,7 +658,7 @@ function drawSlots(all, allSeries, reqs, total) {
   html($("#p-slots"), `<div class="scards n${n}">${slots.map(s => slotCard(s, series[s.id], reqs, max, size, want)).join("")}</div>`);
 }
 
-/* ---- Requests: the queue and the request list | tokens per request. Performance (drawPerf): totals, throughput by
+/* ---- Requests: the queue and the request list | tokens per request. Stats (drawStats): totals, throughput by
    concurrency, last and best, cache ---- */
 function requestsPane(live, reqs, multi) {
   const rows = [];
@@ -759,10 +758,6 @@ function drawReq(live, reqs, total) {
     + `<div class="rq-side chart">${ctxHistory(reqs)}</div></div>`);
 }
 // the Performance tab: the aggregate figures, freed from the request list so both get room
-function drawPerf(live, reqs) {
-  html($("#p-perf"), `<div class="perf"><div class="perf-col">${sessionList(M.totals)}${concurrencyPane(M.conc_stats)}</div>`
-    + `<div class="perf-col">${lastList(reqs, M.best || {})}${cacheList(M.conversation, live)}</div></div>`);
-}
 // aggregate decode throughput grouped by how many decode slots the engine occupies at once: the scaling story, sampled by live_line every 2 s
 function concurrencyPane(cs) {
   const ks = cs ? Object.keys(cs).map(Number).filter(k => num(k) && cs[k] && num(cs[k].n) && cs[k].n > 0).sort((a, b) => a - b) : [];
@@ -785,7 +780,9 @@ function concurrencyPane(cs) {
 }
 // Stats: the tokens of the recent requests, the last request with the best since the server started, and the totals
 function drawStats(live, reqs) {
-  html($("#p-stats"), `<div class="stats-tab"><div class="rq-side chart">${ctxHistory(reqs)}</div><div class="rq-side fixed">${lastList(reqs, M.best || {})}${cacheList(M.conversation, live)}</div>`
+  // the wide column stacks the tokens-per-request chart over the throughput-by-concurrency table; the two fixed columns
+  // carry the last request and the cache, then the totals: every aggregate appears exactly once
+  html($("#p-stats"), `<div class="stats-tab"><div class="stats-stack"><div class="rq-side chart">${ctxHistory(reqs)}</div>${concurrencyPane(M.conc_stats)}</div><div class="rq-side fixed">${lastList(reqs, M.best || {})}${cacheList(M.conversation, live)}</div>`
     + `<div class="rq-side fixed">${sessionList(M.totals)}</div></div>`);
 }
 
@@ -976,7 +973,6 @@ function draw() {
   drawTabs(live, reqs, slots, total, (M.hardware || {}).gpus || []);
   // only the open pane is drawn; the others are drawn when opened
   if (tab === "req") drawReq(live, reqs, total);
-  else if (tab === "perf") drawPerf(live, reqs);
   else if (tab === "stats") drawStats(live, reqs);
   else if (tab === "slots") drawSlots(slots, slots.map((_, k) => tail((hist.slot_tok_s || [])[k])), reqs, total);
   else if (tab === "hw") drawHw(M.hardware || {}, M.hardware_static || {}, hist, eng);

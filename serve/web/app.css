@@ -302,10 +302,9 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100
 .rq-main h3:not(:first-child), .rq-side h3:not(:first-child) { margin-top: 24px; }
 .qnone { font: 400 var(--fs-meta)/1 var(--font-sans); color: var(--fg-3); padding: 2px 0; }
 /* the Performance tab: two scrolling columns of aggregate figures */
-.perf { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; }
-.perf > * { min-height: 0; overflow: auto; padding-bottom: 18px; }
-.perf h3:not(:first-child) { margin-top: 18px; }
-.perf .cap { font: 400 var(--fs-meta)/1.45 var(--font-mono); color: var(--fg-3); margin: 8px 0 0; }
+.stats-stack { display: flex; flex-direction: column; gap: 24px; min-height: 0; overflow: auto; padding-bottom: 18px; }
+.stats-stack .rq-side.chart { flex: 0 0 auto; }
+.stats-tab .cap { font: 400 var(--fs-meta)/1.45 var(--font-mono); color: var(--fg-3); margin: 8px 0 0; }
 .qsum { display: flex; gap: 24px; margin-bottom: 8px; font: 400 var(--fs-meta)/1 var(--font-mono); color: var(--fg-2); }
 .qsum b { color: var(--fg); font-weight: 500; }
 table { width: 100%; border-collapse: collapse; }
