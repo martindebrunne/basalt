@@ -43,6 +43,15 @@ constexpr int kClaimsPerRow = 128;
 constexpr int kVictimHalfLife = 256;
 // how many more lookups an admitted miss needs over its victim before promoting (core::ExpertTierSpec::admit_margin)
 constexpr int kAdmitMargin = 2;
+// The 40 MoE layers' decode routing demand: damped 0.5 + 0.5 * ratio and mean-normalized to 1.000. Early layers (0-2),
+// the midpoint layers (19, 23), and the final layers (37-39) receive more main-card copies than quiet valleys (6-10, 24-29).
+constexpr float kLayerSlotWeights[40] = {
+    1.259f, 1.213f, 1.133f, 1.030f, 1.083f, 1.019f, 0.905f, 0.902f,
+    0.927f, 0.878f, 0.889f, 0.946f, 0.992f, 1.065f, 0.921f, 1.098f,
+    0.911f, 0.966f, 0.964f, 1.248f, 0.962f, 0.986f, 0.958f, 1.186f,
+    0.885f, 0.868f, 0.892f, 1.036f, 0.874f, 0.899f, 0.962f, 0.949f,
+    0.956f, 0.980f, 1.012f, 0.989f, 1.017f, 1.070f, 1.076f, 1.096f,
+};
 
 // ---- gpu-mode split: the layer split's hooks (model/split_hooks.hpp)
 
@@ -279,6 +288,8 @@ core::ExpertTierSpec DsModel::tier_spec(int card) const {
     s.claims_per_row = kClaimsPerRow;
     s.victim_half_life = kVictimHalfLife;
     s.admit_margin = kAdmitMargin;
+    if (g.n_layers == 40 && s.n_expert == 384 && lo >= 0 && n > 0 && lo + n <= 40)
+        s.layer_weights.assign(kLayerSlotWeights + lo, kLayerSlotWeights + lo + n);
     // Non-evicting flat byte-packed PCIe fetch scratch (~80 MiB/bank, 2 double-buffered banks allocated in attach()
     // strictly from post-slot headroom so permanent VRAM slots per layer are never reduced).
     uint64_t max_layer_blob = 0;
@@ -287,6 +298,18 @@ core::ExpertTierSpec DsModel::tier_spec(int card) const {
         s.fetch_scratch = (int) std::clamp<uint64_t>((80ull << 20) / max_layer_blob, 6ull, 12ull);
     s.ring_pieces = prefillp::kRingPieces;
     s.share_max_tokens = prefillp::kMaxChunk;
+    // EXL3/STQ packs skip MMQ PeerShare and instead run parallel STQ peer prefill when a peer card has headroom.
+    bool has_stq_layer = false;
+    for (const auto& tl : s.layers) {
+        if (kernels::cpu::exl3_supported(tl.gu_type) || kernels::cpu::stq_pair_supported(tl.gu_type)) {
+            has_stq_layer = true;
+            break;
+        }
+        for (int t : tl.expert_gu_type)
+            if (kernels::cpu::exl3_supported(t) || kernels::cpu::stq_pair_supported(t)) { has_stq_layer = true; break; }
+        if (has_stq_layer) break;
+    }
+    if (has_stq_layer && s.share_max_tokens > 0) s.peer_prefill_reserve_bytes = 448ull << 20;
     // the image encoder's cuBLAS handle takes host memory when created, so it opens before the RAM tier reads the free
     // memory, with the prompt path's buffers: the first card's tier opens them once - PromptHost::open is not
     // idempotent, a second call would overwrite its pointers and leak the first allocation - and the second card's

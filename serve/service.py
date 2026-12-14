@@ -16,15 +16,16 @@ from serve.engine.console import engine_facts, hardware_view
 from serve.engine.mock import Engine
 from serve.api.grammar import GPROMPT_KEY, REQUEST_KEY as GRAMMAR_KEY
 from serve.api.logit_bias import REQUEST_KEY as BIAS_KEY
-from serve.frontend import (LITERAL_TAGS, ChatTemplate, Event, effort_kwargs, ends_in_a_quote, forced_call,
-                            images_of, mark_think_literals, media_of, unmark_think_literals)
+from serve.frontend import (LITERAL_TAGS, ChatTemplate, Event, OutputParser, effort_kwargs, ends_in_a_quote,
+                            forced_call, images_of, mark_think_literals, media_of, unmark_think_literals)
 from serve.util import vram
 from serve.util.logbuf import LogBuffer
 from serve.security import LOOPBACK_NAMES
 from serve.util.lazy import Lazy
 from serve.models import Dialect, dialect_for
 from serve.prompt import CTX_SLACK, REPLY_KEY, PromptText, overflow_error, room_error
-from serve.util.text import Detokenizer, StopMatcher, control_literals, stop_strings
+from serve.markup import TOOL_RETRY_MIN_ROOM, ToolMarkupHold, dead_markup_tail, markup_names, tool_retry_note
+from serve.util.text import IM_END, Detokenizer, StopMatcher, control_literals, stop_strings
 from serve.engine.image_source import USAGE as IMAGE_USAGE, VIDEO as VIDEO_KIND, ImageRefused, ImageSources
 from serve.engine.vision import IMAGE_WAITING_BYTES, VIDEO_MAX_TOKENS, VIDEO_REQUEST_BYTES, Vision
 from serve.api.grammar import grammar_spec, unenforced
@@ -265,6 +266,7 @@ class Service:
         self.best: dict[str, dict] = {}                 # fastest whole request of this engine: "decode", "prefill"
         self._best_gen = getattr(self.engine, "gen", 0)  # the engine process the figures came from
         self.conc_stats: dict[int, list] = {}           # aggregate decode rate sampled by how many decode slots the engine decodes on: k -> [sum, count, max]; shared on accounting, kept with the totals file
+        self.pool_gpu = None
         self.history = collections.deque(maxlen=500)    # finished requests, newest last
         self.requests_done = 0                           # finished requests since start
         from serve.totals import totals_zero
@@ -303,6 +305,8 @@ class Service:
 
     def share_model_state(self, primary: Service) -> None:
         """Share request bookkeeping across replicas of one model."""
+        self.pool_gpu = self.gpu_index
+        primary.pool_gpu = primary.gpu_index
         self.accounting = primary
         self.status_lock = primary.status_lock
         self.history = primary.history
@@ -1125,7 +1129,7 @@ class Service:
         with self.status_lock:      # each slot's last request's start, for an idle slot's console figures
             last_start = {}
             for r in self.history:
-                if r.get("slot") is not None:
+                if r.get("slot") is not None and r.get("gpu") == self.pool_gpu:
                     last_start[r["slot"]] = r["time"]
         rows = []
         for i in range(total):
@@ -1776,6 +1780,12 @@ class Service:
         budget_ready = False
         sampling = self.with_defaults(sampling)
         parser = self.dialect.parser(thinking, tools, stream_tools=stream_tools)
+        declared = [t.get("name") for t in tools or [] if t.get("name")]
+        # The answer's text from a call opener at the start of a line is held until the reply shows whether it was a
+        # call, so a reply that ends in call markup the parser did not read can be written again (once) in its place.
+        hold = ToolMarkupHold(armed=bool(declared) and isinstance(parser, OutputParser) and not force)
+        markup_retried = None                          # the retry's report for the done line
+        parser_done = False                            # the retry finished the parser early
         detok, n, finish = Detokenizer(self.tok, self.marks), 0, "length"
         lp_channels = LogprobChannels(thinking) if (sampling or {}).get(LOGPROBS_KEY) is not None else None
         thinking_n = 0                                 # tokens written while thinking
@@ -1784,9 +1794,9 @@ class Service:
         stops = StopMatcher(stop_list) if stop_list else None
 
         def cut(evs):
-            """The events with the answer text cut at a stop string."""
+            """The events with the answer text cut at a stop string, and the answer's own call markup held back."""
             if stops is None:
-                return evs
+                return hold.push(evs)
             out = []
             for ev in evs:
                 if stops.hit is not None:
@@ -1800,7 +1810,7 @@ class Service:
                 if held:
                     out.append(Event("content", held))
                 out.append(ev)
-            return out
+            return hold.push(out)
         has_grammar = isinstance((sampling or {}).get(GRAMMAR_KEY), dict)
         one_call = self.dialect.forced_call_ends_reply and bool(force) and force.rstrip().endswith(">")     # a named choice: the reply is that one call
         opening = []                                    # without thinking the prompt ends with the forced opening:
@@ -1861,7 +1871,7 @@ class Service:
                 # timeout does not abort a healthy queued request; one that left while queued gives its place up.
                 got = False
                 try:
-                    while not got:
+                    while not got and not cancel.is_set():
                         got = self.fifo.acquire(timeout=QUEUE_BEAT_S)
                         if got:
                             turn.callback(self.fifo.release)
@@ -1874,7 +1884,8 @@ class Service:
                         self.status["queued"] -= 1
                         self.waiting.pop(id(wait_key), None)
                     raise
-                if not got:                              # cancelled while queued
+                if not got or cancel.is_set():
+                    turn.close()                        # cancellation may win while the FIFO is acquired
                     with self.status_lock:
                         self.status["queued"] -= 1
                         self.waiting.pop(id(wait_key), None)
@@ -2233,6 +2244,42 @@ class Service:
                                 asked = not over
                             else:                       # a split tag or character, or the thinking ended meanwhile
                                 resumed = True
+                        if (hold.armed and not cancel.is_set() and not (wrap or opens or ended_thinking or resumed
+                                                                     or quoted) and parser.state == "content"
+                                and (stops is None or stops.hit is None) and not cancel.is_set()):
+                            # The reply may end in tool-call markup the parser read as no call (a name that is no tool,
+                            # a block cut off, a block inside a code fence the reply left open).  Read the rest of the
+                            # output here, as the end would: a whole call there goes out as one; a reply that ends in
+                            # markup that is no call is written again, once, in place of it.
+                            for ev in cut(parser.finish()):
+                                yield "event", ev
+                            parser_done = True
+                            dead = dead_markup_tail(hold.text) if hold.held and not hold.calls else None
+                            if dead is not None:
+                                names = [x for x in markup_names(hold.text) if x not in declared]
+                                kind = "rejected" if names else dead[1]
+                                note = tool_retry_note(kind, names[:3], declared)
+                                extra = self.tok.encode(IM_END + "\n<|im_start|>user\n" + note + IM_END
+                                                        + "\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+                                                        parse_special=True)
+                                if max_new - n - len(extra) >= TOOL_RETRY_MIN_ROOM:
+                                    for ev in hold.split(dead[0]):   # its prose before that block goes out as it is
+                                        yield "event", ev
+                                    dropped = hold.drop()
+                                    hold.armed = False          # one retry: its own reply goes out as it is written
+                                    markup_retried = {"reason": kind, "chars": len(dropped), "names": names[:3]}
+                                    print(f"[server] the reply ended in tool-call markup that is no call ({kind}"
+                                          + (f": {', '.join(names[:3])}" if names else "")
+                                          + f"; {len(dropped)} characters held back): writing the reply's end again"
+                                          " once", flush=True)
+                                    max_new -= len(extra)       # the note is prompt: the reply keeps its room
+                                    prompt = prompt + seg + extra
+                                    parser = self.dialect.parser(False, tools, stream_tools=stream_tools)
+                                    detok, tail = Detokenizer(self.tok, self.marks), ""
+                                    closed_early, force, budget = True, None, None
+                                    parser_done, finish = False, "length"
+                                    continue
+                            break
                         if not (wrap or opens or ended_thinking or resumed or quoted) or cancel.is_set():
                             break
                         # budget reached or turn ended in thinking: close it and continue; the next prompt extends this
@@ -2411,6 +2458,7 @@ class Service:
                             windows, window_tokens = st.get("windows") or 0, st.get("window_tokens") or 0
                             dl = window_tokens / windows if windows else None
                             self.history.append({
+                                **({"gpu": self.pool_gpu} if self.pool_gpu is not None else {}),
                                 "id": f"r_{account.requests_done:04d}", "path": path, "slot": self._slot_of(st),
                                 "time": started, "duration_s": round(now_done - started, 1), "finish": finish,
                                 "prompt_tokens": seen, "reused": last.get("reused"), "output_tokens": n,
@@ -2452,7 +2500,7 @@ class Service:
         finally:
             if emb:
                 Path(emb).unlink(missing_ok=True)
-        last_evs = cut(parser.finish())
+        last_evs = [] if parser_done else cut(parser.finish())
         if stops is not None and stops.hit is not None and finish == "length":
             finish = "stop"
         if lp_channels is not None:
@@ -2462,6 +2510,8 @@ class Service:
                 yield "logprobs", item
         for ev in last_evs:
             yield "event", ev
+        for ev in hold.release():                          # the reply's own end: nothing held back any more
+            yield "event", ev
         if stops is not None and stops.hit is None and stops.held:
             yield "event", Event("content", stops.flush())     # the held tail was not a stop string
         # prompt_tokens: the engine's count, now known; a text prompt's length before the engine reads it is an estimate
@@ -2469,6 +2519,14 @@ class Service:
                 "timings": timings, "reasoning_tokens": thinking_n, "prompt_tokens": len(ids)}
         if stops is not None and stops.hit is not None:
             done["stop_sequence"] = stops.hit
+        if markup_retried is not None:
+            done["tool_markup_retry"] = markup_retried
+        if hold.armed and declared:                        # the reply the client got ends in markup that is no call
+            tail_markup = dead_markup_tail(hold.reply_text())
+            if tail_markup is not None:
+                done["unread_tool_markup"] = {"reason": tail_markup[1],
+                                              "chars": len(hold.reply_text()) - tail_markup[0],
+                                              "names": markup_names(hold.reply_text()[tail_markup[0]:])[:3]}
         yield "done", done
 
 
@@ -2516,7 +2574,7 @@ class Service:
             if not par:
                 got = False
                 try:
-                    while not got:
+                    while not got and not cancel.is_set():
                         got = self.fifo.acquire(timeout=QUEUE_BEAT_S)
                         if got:
                             turn.callback(self.fifo.release)
@@ -2529,7 +2587,8 @@ class Service:
                         self.status["queued"] -= 1
                         self.waiting.pop(id(wait_key), None)
                     raise
-                if not got:
+                if not got or cancel.is_set():
+                    turn.close()                        # cancellation may win while the FIFO is acquired
                     with self.status_lock:
                         self.status["queued"] -= 1
                         self.waiting.pop(id(wait_key), None)
@@ -2691,6 +2750,7 @@ class Service:
                             windows, window_tokens = st.get("windows") or 0, st.get("window_tokens") or 0
                             dl = window_tokens / windows if windows else None
                             self.history.append({
+                                **({"gpu": self.pool_gpu} if self.pool_gpu is not None else {}),
                                 "id": f"r_{account.requests_done:04d}", "path": path, "slot": self._slot_of(st),
                                 "time": started, "duration_s": round(time.time() - started, 1), "finish": finish,
                                 "prompt_tokens": seen, "reused": last.get("reused"), "output_tokens": n,

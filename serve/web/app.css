@@ -119,9 +119,9 @@ td, th, .v, .num { font-family: var(--font-mono); font-variant-numeric: tabular-
 .pp .mi .tx { flex: 1; min-width: 0; display: grid; gap: 3px; }
 .pp .mi .tx > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pp .mi.ld { color: var(--fg); }
-.pp .mi.ld .ic, .pp .mi.lg .ic { color: var(--fg); }
-.pp .mi.lg { min-height: 32px; padding-left: 34px; }
-.pp .mi.lg[aria-checked="true"] { color: var(--fg); }
+.pp .mi.ld .ic, .pp .mi.lng .ic { color: var(--fg); }
+.pp .mi.lng { min-height: 32px; padding-left: 34px; }
+.pp .mi.lng[aria-checked="true"] { color: var(--fg); }
 .pp .mi.un { min-height: 36px; }
 /* the model menu: a model a row, the rows divided; the name over its facts (context | cards | size | inputs, divided by
    short rules) and the state icon centred at the right; an unloaded model's power icon lights on hover */
@@ -774,14 +774,15 @@ a.tot { color: inherit; text-decoration: none; }
 .shr .cv { position: relative; }
 .shr canvas { display: block; width: 100%; height: auto; outline: 1px solid rgba(255, 255, 255, .07); }
 .shr .sc1 { position: absolute; top: 0; right: 0; width: 22%; height: 20%; background: radial-gradient(ellipse at 100% 0, rgba(8, 10, 12, .85), rgba(8, 10, 12, 0) 70%); pointer-events: none; }
-.shr .sc2 { position: absolute; right: 0; bottom: 0; width: 46%; height: 22%; background: linear-gradient(to left, #0C0F12 0, #0C0F12 62%, rgba(12, 15, 18, 0) 100%);
-  -webkit-mask-image: linear-gradient(to top, #000 62%, transparent); mask-image: linear-gradient(to top, #000 62%, transparent); pointer-events: none; }
 .shr .xb { position: absolute; top: 14px; right: 14px; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; color: var(--fg-3); }
 .shr .xb:hover { color: var(--fg); }
-.shr .bs { position: absolute; right: 16px; bottom: 10px; display: flex; gap: 10px; }
+/* the buttons rest on a shade that fades out to the left and upward, so they stay clear of the card's footer text */
+.shr .bs { position: absolute; right: 0; bottom: 0; z-index: 1; display: flex; gap: 10px; padding: 34px 16px 10px 96px; }
+.shr .bs::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(to left, #0C0F12 0, #0C0F12 calc(100% - 96px), rgba(12, 15, 18, 0) 100%);
+  -webkit-mask-image: linear-gradient(to top, #000 60%, transparent); mask-image: linear-gradient(to top, #000 60%, transparent); }
 .shr .bs .btn { background: #090B0D; }
 .shr .note { margin: 12px 0 0; min-height: 18px; text-align: center; font: 400 12.5px/1.4 var(--font-sans); color: var(--fg-3); }
-@media (max-width: 900px) { .shr { width: min(860px, calc(calc(100 * var(--vw)) - 40px)); } .shr .bs { right: 8px; bottom: 8px; gap: 6px; } .shr .bs .btn { padding: 0 10px; } }
+@media (max-width: 900px) { .shr { width: min(860px, calc(calc(100 * var(--vw)) - 40px)); } .shr .bs { padding: 28px 8px 8px 56px; gap: 6px; } .shr .bs .btn { padding: 0 10px; } }
 .mon-tb { display: flex; align-items: baseline; gap: 12px; }
 
 /* ---- the chat drawer (chat.js): a right sidebar under the top bar, over the page ---- */
@@ -813,6 +814,13 @@ a.tot { color: inherit; text-decoration: none; }
 #chat .cx { font: 400 11px/1 var(--font-sans); color: var(--fg-3); opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #chat .mdl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 12px/1 var(--font-mono); color: var(--fg-3); }
 #chat .clog { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+/* Salty the ninja at the drawer's foot, with a speech bubble, in an empty chat; he fades out when the first message goes */
+#chat .buddy { position: absolute; right: 12px; bottom: 74px; z-index: 2; display: flex; align-items: flex-end; gap: 6px; transition: opacity .35s ease, transform .35s ease; }
+#chat .buddy.gone { opacity: 0; transform: translateY(12px); pointer-events: none; visibility: hidden; transition: opacity .35s ease, transform .35s ease, visibility 0s linear .35s; }
+#chat .buddy .nin { flex: none; width: 72px; height: 72px; padding: 0; border: 0; background: none; cursor: pointer; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .6)); }
+#chat .buddy .nin img { display: block; width: 100%; height: 100%; }
+#chat .buddy .bub { max-width: 230px; margin-bottom: 44px; padding: 10px 12px; background: var(--basalt-800); border: 1px solid var(--line); border-radius: 10px 10px 2px 10px; font: 400 var(--fs-meta)/1.45 var(--font-sans); color: var(--fg-2); box-shadow: 0 10px 24px -10px rgba(0, 0, 0, .8); }
+#chat.buddy-on .nil { display: none; }
 #chat .nil { margin: auto; max-width: 240px; text-align: center; font: 400 13px/1.5 var(--font-sans); color: var(--fg-3); }
 #chat .cm { display: flex; flex-direction: column; max-width: 88%; min-width: 0; }
 #chat .cm.u { align-self: flex-end; align-items: flex-end; }
