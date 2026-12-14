@@ -1080,6 +1080,8 @@ function clearLog(noteKey) {
   text($("#ticker-t"), "");  $("#ticker").dataset.lvl = "";
 }
 
+const drawLogStatus = () => text($("#log-status"), { connecting: BTI18N.t('ui.connecting'), locked: BTI18N.t('ui.apiKeyRequired'),
+  live: BTI18N.t('ui.live'), offline: BTI18N.t('ui.disconnectedRetrying') }[logConn]);
 /* ---- streamed logs (stream() is topbar.js's; the state stream is the shell's, handed to state() below) ---- */
 let lastLog = null, logInstance = null, logState = BTI18N.t('ui.connecting'), logRing = "";
 const paintLogStatus = () => text($("#log-status"), logState + (logRing ? " · " + logRing : ""));
@@ -1109,8 +1111,6 @@ const connectLogs = stream(() => "api/logs/stream" + (lastLog === null ? "" :
   paintLogStatus();
   drawLogStatus();
 }, apiKey);
-const drawLogStatus = () => text($("#log-status"), { connecting: BTI18N.t('ui.connecting'), locked: BTI18N.t('ui.apiKeyRequired'),
-  live: BTI18N.t('ui.live'), offline: BTI18N.t('ui.disconnectedRetrying') }[logConn]);
 /* ---- pricing dialog ---- */
 /* ---- support: the footer heart opens a quiet dialog of links; it never opens by itself ---- */
 function openSupport() {

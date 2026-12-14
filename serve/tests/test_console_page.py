@@ -104,7 +104,7 @@ ctx.BTI18N = {
   stateLabel: s => en.states[s] || ((s || "idle").charAt(0).toUpperCase() + (s || "idle").slice(1)),
   num: (v, d) => v.toLocaleString("en-US", { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 }),
   date: (ts, opts) => new Date(ts).toLocaleDateString("en-US", opts),
-  tag: "en-US", lang: "en",
+  tag: "en-US", lang: "en", onChange() {}, apply() {},
 };
 const input = JSON.parse(fs.readFileSync(0, "utf8"));
 vm.runInNewContext(fs.readFileSync(process.argv.slice(2).find(p => p.endsWith("app.js")).replace(/app\.js$/, "topbar.js"), "utf8") + "\n" + fs.readFileSync(process.argv.slice(2).find(p => p.endsWith("app.js")).replace(/app\.js$/, "lock.js"), "utf8") + "\n" + unwrap(fs.readFileSync(process.argv[2], "utf8")) + `
@@ -337,7 +337,7 @@ ctx.BTI18N = {
   stateLabel: s => en.states[s] || ((s || "idle").charAt(0).toUpperCase() + (s || "idle").slice(1)),
   num: (v, d) => v.toLocaleString("en-US", { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 }),
   date: (ts, opts) => new Date(ts).toLocaleDateString("en-US", opts),
-  tag: "en-US", lang: "en",
+  tag: "en-US", lang: "en", onChange() {}, apply() {},
 };
 vm.runInNewContext(fs.readFileSync(process.argv.slice(2).find(p => p.endsWith("app.js")).replace(/app\.js$/, "topbar.js"), "utf8") + "\n" + fs.readFileSync(process.argv.slice(2).find(p => p.endsWith("app.js")).replace(/app\.js$/, "lock.js"), "utf8") + "\n" + fs.readFileSync(process.argv[2], "utf8") + "\n" + unwrap(fs.readFileSync(process.argv[3], "utf8")) + `
   start();                                                   // shown: draws, and the log stream opens
@@ -526,7 +526,7 @@ ctx.BTI18N = {
   stateLabel: s => en.states[s] || ((s || "idle").charAt(0).toUpperCase() + (s || "idle").slice(1)),
   num: (v, d) => v.toLocaleString("en-US", { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 }),
   date: (ts, opts) => new Date(ts).toLocaleDateString("en-US", opts),
-  tag: "en-US", lang: "en",
+  tag: "en-US", lang: "en", onChange() {}, apply() {},
 };
 vm.runInNewContext(fs.readFileSync(process.argv.slice(2).find(p => p.endsWith("app.js")).replace(/app\.js$/, "topbar.js"), "utf8") + "\n" + fs.readFileSync(process.argv.slice(2).find(p => p.endsWith("app.js")).replace(/app\.js$/, "lock.js"), "utf8") + "\n" + fs.readFileSync(process.argv[2], "utf8") + "\n" + unwrap(fs.readFileSync(process.argv[3], "utf8")) + `
   start();                                                   // shown: the log stream opens
@@ -662,7 +662,7 @@ ctx.BTI18N = {
   stateLabel: s => en.states[s] || ((s || "idle").charAt(0).toUpperCase() + (s || "idle").slice(1)),
   num: (v, d) => v.toLocaleString("en-US", { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 }),
   date: (ts, opts) => new Date(ts).toLocaleDateString("en-US", opts),
-  tag: "en-US", lang: "en",
+  tag: "en-US", lang: "en", onChange() {}, apply() {},
 };
 vm.runInNewContext(fs.readFileSync(process.argv.slice(2).find(p => p.endsWith("app.js")).replace(/app\.js$/, "topbar.js"), "utf8") + "\n" + "const BTLock = { key: () => \"k1\", show() {}, hide() {} };" + "\n" + fs.readFileSync(process.argv[2], "utf8") + "\n" + unwrap(fs.readFileSync(process.argv[3], "utf8")) + `
   setTab("hw");
@@ -808,7 +808,7 @@ ctx.BTI18N = {
   stateLabel: s => en.states[s] || ((s || "idle").charAt(0).toUpperCase() + (s || "idle").slice(1)),
   num: (v, d) => v.toLocaleString("en-US", { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 }),
   date: (ts, opts) => new Date(ts).toLocaleDateString("en-US", opts),
-  tag: "en-US", lang: "en",
+  tag: "en-US", lang: "en", onChange() {}, apply() {},
 };
 const unwrap = src => src.replace(/^\(globalThis\.BTViews[^\n]*\n/m, "").replace(/\nreturn \{[^\n]*\n\}\)\(\);\s*$/, "\n");   // the view's code at the top level, as the page contract reads it
 vm.runInNewContext(fs.readFileSync(process.argv.slice(2).find(p => p.endsWith("app.js")).replace(/app\.js$/, "topbar.js"), "utf8") + "\n" + "const BTLock = { key: () => \"k1\", show() {}, hide() {} };" + "\n" + fs.readFileSync(process.argv[2], "utf8") + "\n" + unwrap(fs.readFileSync(process.argv[3], "utf8")) + `
