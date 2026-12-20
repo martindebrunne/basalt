@@ -907,6 +907,7 @@ endif()
 # Peer-tier compilation: the expert-window decode kernels, the peer prefill mmq/iota kernels and the
 # small utility kernels that run on the peer card additionally compile for sm_89 (Ada), so a non-Blackwell
 # card can serve as the expert tier. Must be set BEFORE the targets that compile these files are defined.
+set(BASALT_PEER_ARCH_FLAGS "")
 if(PEER_ADA)
   add_compile_definitions(BASALT_PEER_ADA=1)
   list(APPEND BASALT_PEER_ARCH_FLAGS "--generate-code=arch=compute_89,code=sm_89")
@@ -956,7 +957,7 @@ if(BASALT_PEER_ARCH_FLAGS)
     src/kernels/cuda/elementwise.cu
     src/models/deepseek41/prefill_ffn.cu   # swiglu_split_clamped: the activation of DeepSeek's peer prompt share
     src/models/hy4flash/kernels/ops.cu     # swiglu_split_clamped: the activation of Hy4-flash's peer prompt share
-    PROPERTIES COMPILE_OPTIONS ${BASALT_PEER_ARCH_FLAGS})
+    PROPERTIES COMPILE_OPTIONS "${BASALT_PEER_ARCH_FLAGS}")
 endif()
 
 # ---- kernels ----
