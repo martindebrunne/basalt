@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <string>
 
+#include "basalt/core/conversation_memory.hpp"
 #include "basalt/log.hpp"
 #include "basalt/platform/format_check.hpp"
 
