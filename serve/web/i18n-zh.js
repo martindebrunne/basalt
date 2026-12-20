@@ -84,6 +84,7 @@ window.BASALT_LOCALES.zh = {
   "requests.onDiskLine": "{n} chat · {gib} GiB",
   "requests.restoredFrom": "恢复自",
   "requests.restoredFromLine": "{ram} RAM · {disk} 磁盘",
+  "requests.uptime": "运行时长",
   "requests.totals": "总计",
   "perf.title": "并发吞吐",
   "perf.atOnce": "同时",

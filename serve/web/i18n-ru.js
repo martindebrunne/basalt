@@ -84,6 +84,7 @@ window.BASALT_LOCALES.ru = {
   "requests.onDiskLine": "{n} chat · {gib} GiB",
   "requests.restoredFrom": "Восстановлено из",
   "requests.restoredFromLine": "{ram} из RAM · {disk} с диска",
+  "requests.uptime": "Аптайм",
   "requests.totals": "Итоги",
   "perf.title": "Пропускная способность по конкурентности",
   "perf.atOnce": "Одновременно",

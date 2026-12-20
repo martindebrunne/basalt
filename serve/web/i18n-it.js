@@ -478,24 +478,12 @@ window.BASALT_LOCALES.it = {
   "ui.minutes": "{n} min",
   "ui.rateAgo": "{rate} tok/s · {ago} s fa",
   "ui.rateNow": "{rate} tok/s · ora",
-  "ui.seconds": "{n} s"
-},
-  states: {
-  "idle": "Inattivo",
-  "generating": "Generazione",
-  "reading": "Lettura",
-  "loading": "Caricamento",
-  "unloaded": "Scaricato",
-  "asleep": "Sospeso",
-  "starting": "Avvio",
-  "failed": "Fallito",
-  "queued": "In coda",
-  "completed": "Completata",
-  "error": "Errore",
+  "ui.seconds": "{n} s",
   "requests.onDisk": "Su disco",
   "requests.onDiskLine": "{n} chat · {gib} GiB",
   "requests.restoredFrom": "Ripristinato da",
   "requests.restoredFromLine": "{ram} dalla RAM · {disk} dal disco",
+  "requests.uptime": "Tempo attivo",
   "perf.title": "Portata per concorrenza",
   "perf.atOnce": "Insieme",
   "perf.total": "Totale t/s",
@@ -522,5 +510,18 @@ window.BASALT_LOCALES.it = {
   "logs.noErrors": "Nessun errore dall'avvio del server.",
   "logs.noWarnOrErr": "Nessun avviso né errore dall'avvio del server.",
   "models.unloadTitle": "Scarica {id}; la prossima request lo ricarica"
+},
+  states: {
+  "idle": "Inattivo",
+  "generating": "Generazione",
+  "reading": "Lettura",
+  "loading": "Caricamento",
+  "unloaded": "Scaricato",
+  "asleep": "Sospeso",
+  "starting": "Avvio",
+  "failed": "Fallito",
+  "queued": "In coda",
+  "completed": "Completata",
+  "error": "Errore"
 }
 };

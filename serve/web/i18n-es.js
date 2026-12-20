@@ -84,6 +84,7 @@ window.BASALT_LOCALES.es = {
   "requests.onDiskLine": "{n} chat · {gib} GiB",
   "requests.restoredFrom": "Restaurado desde",
   "requests.restoredFromLine": "{ram} de RAM · {disk} de disco",
+  "requests.uptime": "Tiempo activo",
   "requests.totals": "Totales",
   "perf.title": "Rendimiento por concurrencia",
   "perf.atOnce": "A la vez",

@@ -478,24 +478,12 @@ window.BASALT_LOCALES.ko = {
   "ui.minutes": "{n}분",
   "ui.rateAgo": "{rate} tok/s · {ago}초 전",
   "ui.rateNow": "{rate} tok/s · 지금",
-  "ui.seconds": "{n}초"
-},
-  states: {
-  "idle": "대기",
-  "generating": "생성 중",
-  "reading": "읽는 중",
-  "loading": "로딩",
-  "unloaded": "언로드됨",
-  "asleep": "절전",
-  "starting": "시작 중",
-  "failed": "실패",
-  "queued": "대기 중",
-  "completed": "완료",
-  "error": "오류",
+  "ui.seconds": "{n}초",
   "requests.onDisk": "디스크에",
   "requests.onDiskLine": "{n} 대화 · {gib} GiB",
   "requests.restoredFrom": "복원 출처",
   "requests.restoredFromLine": "RAM {ram} · 디스크 {disk}",
+  "requests.uptime": "가동 시간",
   "perf.title": "동시성별 처리량",
   "perf.atOnce": "동시에",
   "perf.total": "합계 t/s",
@@ -522,5 +510,18 @@ window.BASALT_LOCALES.ko = {
   "logs.noErrors": "서버 시작 이후 오류 없음.",
   "logs.noWarnOrErr": "서버 시작 이후 경고나 오류 없음.",
   "models.unloadTitle": "{id} 언로드; 다음 요청이 다시 로드"
+},
+  states: {
+  "idle": "대기",
+  "generating": "생성 중",
+  "reading": "읽는 중",
+  "loading": "로딩",
+  "unloaded": "언로드됨",
+  "asleep": "절전",
+  "starting": "시작 중",
+  "failed": "실패",
+  "queued": "대기 중",
+  "completed": "완료",
+  "error": "오류"
 }
 };
