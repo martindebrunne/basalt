@@ -1,15 +1,17 @@
 import math
 import unittest
+from pathlib import Path
 
-from serve.totals import totals_add_saved, totals_path_for_model, totals_path_of
+from serve.totals import totals_add_conc, totals_add_saved, totals_conc_of, totals_path_for_model, totals_path_of
 
 
 class TotalsPaths(unittest.TestCase):
     def test_each_model_gets_a_lowercase_file_without_spaces(self):
         base = totals_path_of("", "/m/basalt_config.json")
-        self.assertEqual(totals_path_for_model(base, "Qwen 3.8 FN"), "/m/basalt_config.totals.qwen3.8fn.json")
-        self.assertEqual(totals_path_for_model(base, "DeepSeek V4.1 Flash"), "/m/basalt_config.totals.deepseekv4.1flash.json")
-        self.assertEqual(totals_path_for_model(base, "Inkling 2 Mini"), "/m/basalt_config.totals.inkling2mini.json")
+        # serve/totals.py builds the paths with Path, whose separators follow the platform, so compare through Path too.
+        self.assertEqual(totals_path_for_model(base, "Qwen 3.8 FN"), str(Path("/m/basalt_config.totals.qwen3.8fn.json")))
+        self.assertEqual(totals_path_for_model(base, "DeepSeek V4.1 Flash"), str(Path("/m/basalt_config.totals.deepseekv4.1flash.json")))
+        self.assertEqual(totals_path_for_model(base, "Inkling 2 Mini"), str(Path("/m/basalt_config.totals.inkling2mini.json")))
 
     def test_a_name_with_nothing_to_keep_fails(self):
         with self.assertRaises(ValueError):
@@ -48,6 +50,18 @@ class TotalsPaths(unittest.TestCase):
         self.assertEqual(totals_add_saved({"since": 1000}, {"since": float("nan")})["since"], 1000)
         self.assertEqual(totals_add_saved({"since": 1000}, {"since": 500})["since"], 500)
         self.assertTrue(all(math.isfinite(v) for v in out.values()))
+
+    def test_concurrency_buckets_round_trip(self):
+        saved = totals_conc_of({2: [800.0, 4, 250.0]})
+        self.assertEqual(saved, {"2": [800.0, 4, 250.0]})
+        self.assertEqual(totals_add_conc(saved, {}), {2: [800.0, 4, 250.0]})
+
+    def test_concurrency_buckets_merge_robustly(self):
+        """Sums and samples add, the peak keeps the larger; a foreign or malformed bucket is skipped."""
+        live = {2: [100.0, 1, 80.0]}
+        saved = {"2": [50.0, 1, 90.0], "3": [30.0, 2, 20.0], "x": [1, 1, 1], "4": ["a", 1, 2],
+                 "5": [10.0, 0, 5.0], 6: 7}
+        self.assertEqual(totals_add_conc(saved, live), {2: [150.0, 2, 90.0], 3: [30.0, 2, 20.0]})
 
 
 if __name__ == "__main__":

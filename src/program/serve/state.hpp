@@ -329,6 +329,8 @@ public:
     // the disk tier under it (--conversation-cache-dir): what leaves the session or the RAM cache is written there,
     // and a prompt that starts with a stored conversation reads it back, after a restart too
     basalt::core::ConversationStore disk{};
+    // the restores served from each tier since startup; the CONV line carries them so the GUI tells them apart
+    uint64_t restores_ram_ = 0, restores_disk_ = 0;
     virtual int64_t disk_min_tokens() const = 0;
     // the disk tier's floor: --conversation-cache-disk-min-tokens when set, else the model's own
     int64_t disk_min_floor() const {
@@ -370,8 +372,11 @@ public:
     };
     std::map<uint64_t, HeldPrompt> prompts{};
     /// Prompts held at once at most: past it the oldest goes (a request that never freed its prompt). Every slot's request
-    /// holds one and may hold its continuation's beside it, and queued requests hold theirs.
-    size_t prompts_cap() const { return 64 + 4 * bs.size(); }
+    /// holds one and may hold its continuation's beside it, and queued requests hold theirs — so the cap covers the whole
+    /// file, not the batch: in batch mode there is no fifo, and a deep queue holds a prompt per waiting request. The ids
+    /// are the host's RAM, not the card's; past the cap the oldest goes and its request re-holds when it asks or
+    /// attaches again.
+    size_t prompts_cap() const { return 512 + 4 * bs.size(); }
     /// The tokens an idle slot's conversation holds for its next turn; null when it holds none (or is decoding).
     const std::vector<int32_t>* idle_ids(int b) const;
     struct SlotMeet {
@@ -525,7 +530,7 @@ public:
     /// The decode expert cache hit rate line of a request's summary.
     static void log_expert_counts(int64_t hits, int64_t lookups, int64_t offloaded);
     // ---- idle conversations out of VRAM.  An idle conversation (a cached batch slot's, or the solo session's while
-    // no request works there) keeps its KV in VRAM until the work beside it has run kParkAfterBusy seconds: the
+    // no request works there) keeps its KV in VRAM until the work beside it has run the park's grace seconds: the
     // expert-cache slots its cells hold have then cost that work about what moving it out and back costs, both
     // in proportion to its tokens.  From then on, the VRAM a session is short of comes from it before the expert
     // cache's slots, and an idle engine moves it out to regrow the cache.  It goes to the RAM tier outside its

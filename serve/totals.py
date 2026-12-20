@@ -3,7 +3,8 @@
 The counts the /metrics endpoint returns (requests, prompt tokens, output tokens, etc.) live only in
 the process, so a restart loses them. This module keeps them in a small JSON file next to the config,
 read when the server starts and written when a request ends. Pricing turns those counts into a dollar
-figure: what an API would have charged for the same work.
+figure: what an API would have charged for the same work. The throughput-by-concurrency buckets (the
+Performance tab's scaling table) live in the same file and close the same window.
 
     python -m unittest serve.totals -v
 """
@@ -15,7 +16,8 @@ import tempfile
 import time
 from pathlib import Path
 
-TOTALS_KEYS = ("requests", "prompt", "reused", "written", "prompt_ms", "decode_ms")
+TOTALS_KEYS = ("requests", "prompt", "reused", "written", "prompt_ms", "decode_ms",
+               "read_ms", "read_tokens", "dec_ms", "dec_tokens")
 
 
 def totals_path_of(given: str, config: str | None) -> str | None:
@@ -75,6 +77,33 @@ def totals_add_saved(totals: dict, saved: dict) -> dict:
     return totals
 
 
+def totals_conc_of(live: dict) -> dict:
+    """The concurrency buckets in the file's shape: each k -> [sum, count, max], keyed by the slot count as text."""
+    return {str(k): [float(v[0]), int(v[1]), float(v[2])] for k, v in live.items()}
+
+
+def totals_add_conc(saved: dict, live: dict) -> dict:
+    """Add saved concurrency buckets into the live ones: sums and samples add, the peak keeps the larger.
+    A file another version wrote or a hand-edit cannot spoil a start: a foreign or malformed bucket is skipped."""
+    for k, v in saved.items():
+        try:
+            ik, s, n, m = int(k), float(v[0]), int(v[1]), float(v[2])
+        except (TypeError, ValueError, IndexError, KeyError):
+            continue
+        if n > 0 and _finite_number(s) and _finite_number(m):
+            b = live.setdefault(ik, [0.0, 0, 0.0])
+            b[0] += s
+            b[1] += n
+            if m > b[2]:
+                b[2] = m
+    return live
+
+
+def totals_zero() -> dict:
+    """A fresh lifetime counter dict: every key the file persists, at zero ('requests' is tracked apart)."""
+    return {k: (0.0 if k.endswith("_ms") else 0) for k in TOTALS_KEYS if k != "requests"}
+
+
 def totals_write_file(path: str | Path, totals: dict) -> None:
     """Write the totals to a file atomically (via a temp file in the same directory)."""
     data = {"since": totals.get("since", time.time())}
@@ -85,6 +114,9 @@ def totals_write_file(path: str | Path, totals: dict) -> None:
                 "cost_cache_write_per_million", "cost_cache_hit_per_million", "cost_usd"):
         if key in totals:
             data[key] = totals[key]
+    conc = totals.get("conc_stats")
+    if isinstance(conc, dict) and conc:          # the concurrency buckets: empty or absent, the key is left out
+        data["conc_stats"] = conc
     directory = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
     try:
