@@ -1,6 +1,7 @@
 """The server's own routes: /props, the control bodies, the console's pages, logs and events, model lookups."""
 from __future__ import annotations
 
+import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from serve.api.responses import error_body as responses_error_body
@@ -8,6 +9,7 @@ from serve.engine.errors import EngineDied, EngineStuck, GpuBusy
 from serve.docs_api import INDEX as DOCS_INDEX, DocsError
 from serve.service_core import LOG_FIRST_LINES, LOG_MAX_LINES
 from serve.handler_body import BadBody
+from serve.util.logbuf import CAPACITY
 
 
 CONTROL_BODY_MAX = 64 << 10                 # the body limit for control routes (/load, /unload, /api/pricing, ...)
@@ -123,6 +125,20 @@ def page_routes(router, shared):
                 min(number("limit", LOG_MAX_LINES), LOG_MAX_LINES)
             lines, last = shared.logs.since(after or 0, limit)
             self._json(200, {"lines": lines, "last": last})
+
+        def _logs_export(self):
+            """GET /api/logs/export: every line the ring holds, as plain text - what Copy and Download send."""
+            lines, _ = shared.logs.since(0, CAPACITY)
+            out = [f"{x['id']} {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(x['t']))} "
+                   f"[{x['src']}] [{x['lvl']}] {x['msg']}" for x in lines]
+            body = ("\n".join(out) + "\n" if out else "").encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="basalt-logs.txt"')
+            self.send_header("Content-Length", str(len(body)))
+            self._cors()
+            self.end_headers()
+            self.wfile.write(body)
 
         def _sse(self):
             if self.sse_open:

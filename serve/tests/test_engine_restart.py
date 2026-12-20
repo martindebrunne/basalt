@@ -91,6 +91,15 @@ class SharingTheGpu(unittest.TestCase):
         self.assertEqual(self.req("/load", {}), (200, {"status": "loaded"}))
         self.assertEqual(self.engine.starts, 1)
 
+    def test_engine_ready_stamps_successful_loads(self):
+        """A successful load stamps engine_ready and /v1/status reports it; an engine never loaded has none."""
+        self.svc.unload()
+        self.assertIsNone(self.svc.engine_ready_at)
+        code, body = self.req("/v1/load", {})
+        self.assertEqual(code, 200)
+        self.assertIsInstance(self.svc.engine_ready_at, float)
+        self.assertIsInstance(body["engine_ready"], int)
+
     def test_unload_refused_while_a_request_runs(self):
         with self.svc.fifo:
             self.assertEqual(self.svc.unload(), "busy")

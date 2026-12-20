@@ -44,6 +44,8 @@ class EngineSolo:
     def _generate_once(self, ids, max_new, sampling, cancel, embeddings, session, stop_soon, pin_session, stamps=None):
         run = self._run
         if not self.alive():
+            self._wait_for_restart(cancel)      # a reload in flight: wait for it instead of failing the request
+        if not self.alive():
             raise EngineDied("the engine is unavailable; this request was not sent")
         text = ids if isinstance(ids, PromptText) else None
         if text is not None and (embeddings or not self.info.get("text_prompt")):

@@ -678,8 +678,11 @@ health-loading.flag = {choices = ["200", "503"], default = "200"}
 health-loading.help = "GET /health while a model loads (the start-up load, a swap, a wake): 200 (the default) answers 200 with \"loaded\": false and the load's percent, as the web page reads; 503 answers 503 with the same fields plus \"progress\" (0..1), \"message\" and a Retry-After, for a proxy in front that takes any 200 as ready"
 health-loading.doc = {type = "`200` or `503`", default = "`200`", text = "The answer of `GET /health` while a model loads (the start-up load, a swap, a wake): `200` answers 200 with `\"loaded\": false` and the load's percent; `503` answers 503 with the same fields plus `progress` (0..1) and `message`, for a proxy in front that takes any 200 as ready."}
 totals-reset.flag = {action = "switch"}
-totals-reset.help = "reset the persistent counters: move the current file to .prev.json and start fresh"
-totals-reset.doc = {type = "switch", default = "off", text = "Start the totals fresh: the current file moves to `.prev.json`."}
+totals-reset.help = "reset the persistent counters: move the current file to .prev.json and start fresh, the throughput-by-concurrency buckets included"
+totals-reset.doc = {type = "switch", default = "off", text = "Start the totals fresh: the current file moves to `.prev.json`, and the throughput-by-concurrency buckets start over with it."}
+quit-file.flag = {value = "PATH", default = ""}
+quit-file.help = "a supervisor's stop file: when it exists the server takes Ctrl+C's path and stops (the engine gets its QUIT, and with the disk tier on the conversations it holds go to disk first); the supervisor owns the file"
+quit-file.doc = {type = "path", default = "none", text = "A supervisor's stop file: when it exists the server takes Ctrl+C's path and stops clean — the engine gets its QUIT (with the disk tier on, the conversations it holds go to disk first), the sidecars close. The supervisor writes it and removes it before the next start."}
 cost-in.flag = {value = "USD", type = "cost", default = 0}
 cost-in.help = "price per million input tokens in US dollars (default 0)"
 cost-in.doc = {type = "USD per million tokens, at least 0", default = "`0`", text = "Price of a million input and output tokens, for the dollar figure in the totals."}

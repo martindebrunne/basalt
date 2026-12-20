@@ -12,13 +12,14 @@ Protocol (one line each):
     context is `ERR <context_overflow|context_no_room> prompt=N [max_new=N] context=N [slot=N]: <message>`, one the KV
     pool cannot back with nothing running that could give room back `ERR context_kv_room prompt=N: <message>` (the
     message ends with the pool's reason); the server answers each as a request over the context (a 400).
-  * any time after READY: `CONV parked=N bytes=N evictions=N refused=N [restored=N restored_ms=X] [disk_*]`, the
-    conversation cache's figures after a park or a restore (never a reply line, like INFO).  With a disk tier the
-    `disk_*` words carry its own figures since the start, kept apart from the RAM tier's: `disk_files`, `disk_bytes`,
-    `disk_counted` (what the budget holds) and `disk_budget`, totals `disk_written`, `disk_written_bytes`,
-    `disk_whole_bytes`, `disk_read_bytes`, `disk_restored`, `disk_evicted`, `disk_dropped`, the streamed-path subset
-    `disk_streamed`, `disk_streamed_bytes` and `disk_kv_in_files`, and the gate refusals `disk_refused_budget`,
-    `disk_refused_volume` and `disk_refused_queue`.
+  * any time after READY: `CONV parked=N bytes=N evictions=N refused=N [restored=N restored_ms=X] [disk_*]
+    [restores_ram=N restores_disk=N]`, the conversation cache's figures after a park or a restore (never a reply line,
+    like INFO).  With a disk tier the `disk_*` words carry its own figures since the start, kept apart from the RAM
+    tier's: `disk_files`, `disk_bytes`, `disk_counted` (what the budget holds) and `disk_budget`, totals
+    `disk_written`, `disk_written_bytes`, `disk_whole_bytes`, `disk_read_bytes`, `disk_restored`, `disk_evicted`,
+    `disk_dropped`, the streamed-path subset `disk_streamed`, `disk_streamed_bytes` and `disk_kv_in_files`, and the
+    gate refusals `disk_refused_budget`, `disk_refused_volume` and `disk_refused_queue`.  `restores_ram` and
+    `restores_disk` count the restores served from each tier since startup.
   * solo, text (INFO text_prompt=1): `GENT <max_new> [k=v ...] <nbytes> [plain=a:b,...] [cut=c,...]`, a newline, then
     nbytes of raw UTF-8: the engine tokenizes (control literals on; `plain` byte spans are text; pre-tokenizing starts
     afresh at each `cut` byte offset, an encoder's segment boundary) and answers like a GEN, with
@@ -322,10 +323,8 @@ class ProcessEngine(EngineControl, EngineSlots, EngineBatch, EngineSolo):
             log_start = os.path.getsize(log) if log else 0
             self.log_start = log_start
             if log:
-                visible = (env or os.environ).get("CUDA_VISIBLE_DEVICES", "")
-                gpus = [int(x) for x in visible.split(",") if x.strip().isdigit()]
                 narrator = threading.Thread(target=narrate_start, args=(log, log_start, loading),
-                                            kwargs={"gpus": gpus, "on_progress": self._run.note_load, "kv_rooms": kv_rooms},
+                                            kwargs={"on_progress": self._run.note_load, "kv_rooms": kv_rooms},
                                             daemon=True)
                 narrator.start()
             self.max_context = 0
@@ -432,6 +431,7 @@ class ProcessEngine(EngineControl, EngineSlots, EngineBatch, EngineSolo):
         # an engine's own version (INFO engine=) beats the BUILD.json fallback
         if self.info.get("engine"):
             self.info["version"] = str(self.info["engine"])
+        self._last_end = None                           # the previous ending is spent once the new engine is up
         # the engine reports the slots it actually runs (INFO batch_slots=N), possibly fewer than asked
         asked = flag_int(args, "--max-running") or 0
         # A solo engine has no batch_slots word but can still serve one request.
@@ -534,6 +534,10 @@ class ProcessEngine(EngineControl, EngineSlots, EngineBatch, EngineSolo):
         """What is known of why the engine ended: its exit code or signal and its last error line, never a guess."""
         if getattr(self, "silent_note", None):          # the server ended it
             return self.silent_note
+        if getattr(self, "loading", False) or getattr(self, "starting", False):
+            last = getattr(self, "_last_end", None)     # a reload in flight: the last engine's ending, not the new child's
+            if last:
+                return last
         tail = ""
         try:
             with open(self.log_path, "rb") as f:
@@ -581,6 +585,17 @@ class ProcessEngine(EngineControl, EngineSlots, EngineBatch, EngineSolo):
         run = self._run
         proc = run.proc
         return proc is not None and not run.ended and proc.poll() is None
+
+    def _wait_for_restart(self, cancel) -> bool:
+        """A request arriving while a reload is in flight waits for it instead of failing: True once the engine is
+        alive again, False when the client went away.  The 0.5 s waits re-check the flags, so a missed notify_all
+        cannot park the thread; the restart's own budget bounds the wait."""
+        while getattr(self, "loading", False) or getattr(self, "starting", False):
+            if cancel.is_set():
+                return False
+            with self.slot_cv:
+                self.slot_cv.wait(timeout=0.5)
+        return self.alive()
 
     def exit_code(self):
         proc = self.proc
@@ -635,6 +650,7 @@ class ProcessEngine(EngineControl, EngineSlots, EngineBatch, EngineSolo):
             self.starting = True                 # prepare() answers 503 meanwhile
         self.loading, self.load_status = True, {}
         try:
+            self.reap()   # the dying child's exit status survives its close, for the reload's death notes
             self.close()
             for i in range(tries):
                 try:
@@ -892,6 +908,10 @@ class ProcessEngine(EngineControl, EngineSlots, EngineBatch, EngineSolo):
             if proc is not None and not exited:
                 exited = proc.poll() is not None
             if exited:
+                try:
+                    self._last_end = self.death_note()     # the honest ending, before the release clears the child
+                except Exception:                          # best-effort: a proc that cannot be polled keeps no note
+                    pass
                 self._run.release(stdin_closed)
                 with self.slot_cv:
                     if self.proc is proc:

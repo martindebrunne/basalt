@@ -133,7 +133,9 @@ void Runtime::report_conversations(long long restored, double restored_ms) {
                                                                     conversations->evictions(), parking_refusals.total(),
                                                                     restored, restored_ms, disk_figures,
                                                                     (long long) (conversations->locked_bytes() >> 20),
-                                                                    (long long) (conversations->lock_skipped_bytes() >> 20), &park_figures));
+                                                                    (long long) (conversations->lock_skipped_bytes() >> 20), &park_figures,
+                                                                    (long long) restores_ram_,
+                                                                    (long long) restores_disk_));
 }
 
 bool Runtime::capture_admit(uint64_t need, uint64_t floor, basalt::core::Admission* verdict) {

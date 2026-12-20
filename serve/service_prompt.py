@@ -391,7 +391,12 @@ class ServicePrompt:
         return st["slot"]
 
     def live_line(self, now: float) -> str | None:
-        """One line for every request that is generating; None when none is."""
+        """One line for every request that is generating; None when none is.  The line's total sums every
+        generating request; the conc_stats figure sums the ones the engine decodes and keys them by the
+        DISTINCT decode slots they occupy (a slot shared by several requests counts once), so the axis is how
+        wide the batch decodes, up to the engine's batch.  A too-young decoding row still skips the sample.
+        The line carries `k=<n>`, the distinct decode slots of that sample, so a pulled ring reads the
+        concurrency without counting slot tags."""
         with self.status_lock:
             reqs = [st for st, _ in self.live_reqs.values()] or ([self.status] if self.status.get("busy") else [])
             rows = []
@@ -404,15 +409,32 @@ class ServicePrompt:
             return None
         parts = []
         total: float | None = 0.0
+        run_total = 0.0
+        slots = set()                                   # the distinct decode slots occupied, counted once each
+        spoiled = False                                 # a decoding row too young for a rate skips the sample
         for slot, st in sorted(rows, key=lambda r: r[0]):
             seen = now - st["first_token"]
             rate = st["generated"] / seen if seen >= LIVE_MIN_S else None   # too soon after the first token for a rate
             # A partial sum would understate throughput while another slot warms up.
             total = total + rate if total is not None and rate is not None else None
+            if rate is None:
+                spoiled = spoiled or slot >= 0          # a queued row too young does not spoil the sample
+            elif slot >= 0:
+                slots.add(slot)
+                run_total += rate
             parts.append(f"{slot_tag(None if slot < 0 else slot)} tg={st['generated']}/{st.get('max_tokens')}"
                          + (f" {rate:.1f}t/s" if rate is not None else ""))
+        conc_k = None if spoiled else len(slots)
+        if conc_k:
+            with self.status_lock:                      # shared across replicas; _progress does not hold it, live_line released it above
+                b = self.accounting.conc_stats.setdefault(conc_k, [0.0, 0, 0.0])
+                b[0] += run_total; b[1] += 1
+                if run_total > b[2]:
+                    b[2] = run_total
         speed = f"{total:.0f}t/s" if total is not None else "--"
-        return "[server] live | " + " | ".join(parts) + f" | total {speed}"
+        return ("[server] live | " + " | ".join(parts)
+                + (f" | k={conc_k}" if conc_k else "")
+                + f" | total {speed}")
 
     def _progress(self, last_print, every=1.0, st=None):
         """Print progress while a request runs: its prompt read, then the shared live line. The common case, nothing

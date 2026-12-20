@@ -258,6 +258,8 @@ class ServiceStatus:
         with self.status_lock:
             self._drop_stale_best()
             best = {k: dict(v) for k, v in self.best.items()}
+            conc = {str(k): {"avg": (v[0] / v[1]) if v[1] else 0.0, "max": v[2], "n": v[1]}
+                    for k, v in self.accounting.conc_stats.items()}     # one consistent snapshot, under the same lock as best
         console = getattr(self.engine, "console", None)
         return {**({"slots": rows if self.loaded() else []} if include_slots else {}),
                 "engine": engine, "live": live, "requests": hist[::-1][:REQUESTS_SHOWN], "best": best,
@@ -265,6 +267,10 @@ class ServiceStatus:
                 "gaps": console.gaps() if console is not None else None,
                 "started": int(self.started_at), "totals": totals,
                 "conversation": dict(getattr(self.engine, "conversation", None) or {}),
+                "timing": {"process_started": int(self.started_at),
+                           "engine_ready": int(self.engine_ready_at) if self.engine_ready_at else None,
+                           "counters_since": int(self.totals_since)},
+                "conc_stats": conc,
                 "hardware": hardware_view(tel["now"], tel["static"], info, cards, l3), "hardware_static": tel["static"],
                 "history": tel["history"]}
 
@@ -319,8 +325,11 @@ class ServiceStatus:
     def v1_status(self) -> dict:
         """GET /v1/status: model, context, APIs, activity and last timings, for clients that poll status."""
         with self.status_lock:
+            self._drop_stale_best()
             s = dict(self.status)
             last_t, last_at = (dict(self.last_timings) if self.last_timings else None), self.last_request_at
+            conc = {str(k): {"avg": (v[0] / v[1]) if v[1] else 0.0, "max": v[2], "n": v[1]}
+                    for k, v in self.accounting.conc_stats.items()}
         tel = self.telemetry.snapshot() if getattr(self, "telemetry", None) else {"now": {}, "static": {}}
         gpus, gpus_static = (tel.get("now") or {}).get("gpus") or [], (tel.get("static") or {}).get("gpus") or []
         hw, name = (gpus[0] if gpus else {}), (gpus_static[0].get("name") if gpus_static else None)
@@ -344,11 +353,14 @@ class ServiceStatus:
                                   "constrained_decoding": bool(self.grammar_engine), "stream_buffered": False},
             "engine": info.get("version"),
             "started": int(self.started_at), "uptime_s": int(time.time() - self.started_at),
+            "process_started": int(self.started_at), "process_uptime_s": int(time.time() - self.started_at),
+            "engine_ready": int(self.engine_ready_at) if self.engine_ready_at else None,
             "cache_max_tokens": ctx,
             # the cells of K/V all sessions together can hold before a request is refused (None: no elastic KV)
             "context": {"native": ctx, "max_positions": ctx,
                         "elastic_kv_ceiling": info.get("elastic_kv_ceiling")},
             "concurrency": {"serving": serving, "requested": requested, **self.scheduler()},
+            "conc_stats": conc,
             "dialects": ["/v1/chat/completions", "/v1/messages", "/v1/responses"],
             "vision": {"enabled": images, "available": images, "error": None},
             "activity": {"requests": self.requests_done + int(busy), "in_flight": int(busy) + int(s.get("queued") or 0),

@@ -111,7 +111,8 @@ Command line `--name`; the Where column says which config block takes it.
 | `answer-room` | entry or engine | `auto` or integer | `auto` | Output tokens kept for closing the thinking and the answer: `auto`, or a fixed number (`0`: none). See [sampling](sampling.md#thinking). |
 | `config` | command line | path | none | The config file. Command line only. |
 | `totals-file` | server | path, `none` or `off` | `<config>.totals.json` next to the config; with several models `<config>.totals.<model>.json` (the model's name lowercased, letters, digits and dots) | File that keeps the request and token counts across restarts. `none` or `off`: not kept. With no config file and no `totals-file`, the counts are not kept either. |
-| `totals-reset` | server | switch | off | Start the totals fresh: the current file moves to `.prev.json`. |
+| `totals-reset` | server | switch | off | Start the totals fresh: the current file moves to `.prev.json`, and the throughput-by-concurrency buckets start over with it. |
+| `quit-file` | server | path | none | A supervisor's stop file: when it exists the server takes Ctrl+C's path and stops clean — the engine gets its QUIT (with the disk tier on, the conversations it holds go to disk first), the sidecars close. The supervisor writes it and removes it before the next start. |
 | `cost-in`, `cost-out` | server | USD per million tokens, at least 0 | `0` | Price of a million input and output tokens, for the dollar figure in the totals. |
 | `cost-cache-write`, `cost-cache-hit` | server | USD per million tokens, at least 0 | `cost-in` | Price of a million new (written) and reused (cache-hit) input tokens. A price given on the command line wins over the one saved in the totals file; `POST /api/pricing` changes them while the server runs. |
 | `mock-engine` | server | switch | off | Run a scripted engine instead of a model, for clients and tests; `model` is not needed. |

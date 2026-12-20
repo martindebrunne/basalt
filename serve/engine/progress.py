@@ -80,10 +80,9 @@ class LoadBars:
     CADENCE_KEEP = 0.9                                 # decay of the row's line interval: a maximum that forgets,
                                                        # so clustered lines never collapse the row's spacing
 
-    def __init__(self, out=None, gpus=None):
+    def __init__(self, out=None):
         self.out = out or sys.stdout
         self.lock = threading.RLock()                  # the narrator and a thread printing a server line share the screen
-        self.gpus = list(gpus or [])                   # CUDA ordinal -> nvidia-smi number
         self.tty = self.out.isatty()
         self.total = 0                                 # announced total bytes (0: none)
         self.into = ""                                 # where the engine places now: `cuda<N>`, `ram` or none
@@ -99,12 +98,6 @@ class LoadBars:
         self.kv: list[tuple[str, int, int, str]] = []       # (target, bytes, tokens, kind): backed, not loaded
         self.kv_room: dict[str, tuple[int, int]] = {}       # target: (more bytes, tokens), where the state grows
 
-    def key(self, target: str) -> str:
-        """A part's name in a console line: `cuda<N>` as nvidia-smi numbers it, any other as the engine names it."""
-        if target.startswith("cuda") and target[4:].isdigit() and int(target[4:]) < len(self.gpus):
-            return f"cuda{self.gpus[int(target[4:])]}"
-        return target
-
     @staticmethod
     def _part(done: int, total: int) -> str:
         return f"{done / 2**30:.1f}/{total / 2**30:.1f}"
@@ -115,7 +108,7 @@ class LoadBars:
         name = self.LABEL if target == self.WEIGHTS else target
         if target != self.WEIGHTS or not self.into or not staged:
             return name
-        head = f"{name}: {self.key(self.into).ljust(self.into_pad)}"
+        head = f"{name}: {self.into.ljust(self.into_pad)}"
         if not self.shares:
             return head
         width = max(len(self._part(sh["total"], sh["total"])) for sh in self.shares.values())
@@ -131,11 +124,11 @@ class LoadBars:
             sh = self.shares.setdefault(target, {"done": 0, "total": total, "reported": False})
             sh["total"] = total
             sh["done"] = min(done, total)
-            self.into_pad = max(self.into_pad, len(self.key(target)))
+            self.into_pad = max(self.into_pad, len(target))
             if total > 0 and sh["done"] >= total and not sh["reported"]:
                 sh["reported"] = True
                 if not self.tty:
-                    self.say(tagged("placed", f"{self.key(target)} {total / 2**30:.1f}GiB {time.time() - self.t0:.1f}s"))
+                    self.say(tagged("placed", f"{target} {total / 2**30:.1f}GiB {time.time() - self.t0:.1f}s"))
             if self.tty and self.drawn and target == self.into:
                 self._erase()
                 self._draw()
@@ -154,19 +147,19 @@ class LoadBars:
                 units[i] += 1
         else:                                          # a miscounted start: each part as it is
             units = [round(x) for x in tenths]
-        return " ".join(f"{self.key(t)}={u / 10:.1f}GiB" for (t, _), u in zip(parts, units))
+        return " ".join(f"{t}={u / 10:.1f}GiB" for (t, _), u in zip(parts, units))
 
     def set_stages(self, targets: list[str]) -> None:
         """Where the engine will place, in order (`basalt load: stages <target>...`): the label is as wide as the longest."""
         with self.lock:
-            self.into_pad = max([self.into_pad] + [len(self.key(t)) for t in targets])
+            self.into_pad = max([self.into_pad] + [len(t) for t in targets])
 
     def set_into(self, target: str) -> None:
         """The engine places into `target` from now on (`basalt load: into <target>`): the weights' row takes it as its
         label on a terminal. Off one nothing prints: the destination's own line comes when its last byte lands."""
         with self.lock:
             self.into = target
-            self.into_pad = max(self.into_pad, len(self.key(target)))
+            self.into_pad = max(self.into_pad, len(target))
             if self.tty and self.drawn:
                 self._erase()
                 self._draw()
@@ -357,7 +350,7 @@ class LoadBars:
             solo = [x[2] for x in mine if x[3] == ""]
             slots = [x[2] for x in mine if x[3] == "slot"]
             draft = sum(x[1] for x in mine if x[3] == "draft")
-            name = self.key(target)
+            name = target
             if target in self.kv_room:
                 more, tokens = self.kv_room[target]
                 tags = ["elastic"]
@@ -526,13 +519,13 @@ def start_errors(log: str | None, offset: int) -> list[str]:
     return [e for x in lines if (e := engine_error(unstamp(x.strip()))) is not None]
 
 
-def narrate_start(log_path: str, offset: int, done: threading.Event, heartbeat=20.0, out=None, gpus=None,
+def narrate_start(log_path: str, offset: int, done: threading.Event, heartbeat=20.0, out=None,
                   on_progress=None, kv_rooms=None) -> None:
     """Show load progress and warnings from the engine log, with a heartbeat while idle. `on_progress(dict)` gets
     LoadBars.progress() after each batch of log lines. `kv_rooms`: the (target, bytes, tokens) the engine's INFO facts
     gave for a session state that grows, which the caller fills before it sets `done`."""
     global _active
-    bars = _active = LoadBars(out, gpus)
+    bars = _active = LoadBars(out)
     t0 = last = time.time()
     beat = t0                                # last busy heartbeat
     pos = offset

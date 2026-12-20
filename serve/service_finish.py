@@ -104,6 +104,14 @@ class ServiceFinish:
         for key, add in (("prompt", seen), ("reused", last.get("reused") or 0), ("written", n),
                          ("prompt_ms", last.get("prompt_ms") or 0.0), ("decode_ms", last.get("decode_ms") or 0.0)):
             account.totals[key] += add
+        # the averages pair tokens with the clock that timed them: a request without its DONE adds
+        # tokens to the sums above but not to these, so they never mix the two
+        if last.get("prompt_ms"):
+            account.totals["read_ms"] += last["prompt_ms"]
+            account.totals["read_tokens"] += max(0, seen - (last.get("reused") or 0))
+        if last.get("decode_ms"):
+            account.totals["dec_ms"] += last["decode_ms"]
+            account.totals["dec_tokens"] += last.get("generated") or 0
         account._save_totals()
         if st.get("slot") is not None:
             self.slot_last[st["slot"]] = {"ctx": seen + n, "offered": last.get("drafts_offered"),

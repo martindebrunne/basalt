@@ -70,6 +70,7 @@ class ServiceLoad:
         self.loading = True
         try:
             self._ensure_loaded()
+            self.engine_ready_at = time.time()      # a success only: the finally below also runs when the load fails
             if self.on_loaded is not None:
                 self.on_loaded()
             # A cold load can outlast the idle timeout. Refresh it before releasing the fifo.

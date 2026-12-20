@@ -15,9 +15,10 @@ from serve.engine.progress import server_line
 
 def conversation_facts(line: str) -> dict:
     """The facts of a `CONV` line (`CONV parked=N bytes=N evictions=N refused=N[ locked_mib=N lock_skipped_mib=N][
-    refused_*][ not_stored=N yield_short=N][ restored=N restored_ms=X][ disk_*]`): the cache's figures after a park or,
-    with restored and restored_ms, after a restore; what the page-lock got and what it left skipped; the park path's
-    decisions under their own names; the disk tier's own figures, when it is on, as the `disk_*` keys."""
+    refused_*][ not_stored=N yield_short=N][ restored=N restored_ms=X][ disk_*][ restores_ram=N restores_disk=N]`): the
+    cache's figures after a park or, with restored and restored_ms, after a restore; what the page-lock got and what it
+    left skipped; the park path's decisions under their own names; the disk tier's own figures, when it is on, as the
+    `disk_*` keys; the restores each tier served as the `restores_ram` and `restores_disk` keys."""
     facts = {}
     for kv in line.split()[1:]:
         k, _, v = kv.partition("=")

@@ -359,10 +359,12 @@ class ServiceCore:
         self.waiting: dict[int, dict] = {}              # single stream: requests waiting for the turn
         self.best: dict[str, dict] = {}                 # fastest whole request of this engine: "decode", "prefill"
         self._best_gen = getattr(self.engine, "gen", 0)  # the engine process the figures came from
+        self.conc_stats: dict[int, list] = {}           # aggregate decode rate sampled by how many decode slots the engine decodes on: k -> [sum, count, max]; shared on accounting, kept with the totals file
         self.pool_gpu = None
         self.history = collections.deque(maxlen=500)    # finished requests, newest last
         self.requests_done = 0                           # finished requests since start
-        self.totals = {"prompt": 0, "reused": 0, "written": 0, "prompt_ms": 0.0, "decode_ms": 0.0}   # their sums
+        from serve.totals import totals_zero
+        self.totals = totals_zero()   # the lifetime sums; the read/dec pairs tie tokens to the clock that timed them
         from serve.prometheus import PromStats
         self.prom = PromStats()                          # latency histograms & finish/draft totals for /metrics
         self.totals_path = None                          # persistent counters file (None: this start only)
@@ -374,6 +376,7 @@ class ServiceCore:
         self.last_request_at = None                      # last request start or finish
         self.started_at = time.time()
         self.totals_since = self.started_at
+        self.engine_ready_at = None                 # when the engine last finished loading (cold load, wake or restart); None until then
         self.status_lock = threading.Lock()
         self.monitor = Monitor(self)
         self.accounting = self
@@ -406,18 +409,21 @@ class ServiceCore:
         restored from the file only when the CLI did not explicitly set it."""
         if not self.totals_path:
             return
-        from serve.totals import totals_load_file, totals_add_saved
+        from serve.totals import totals_load_file, totals_add_saved, totals_add_conc
         saved = totals_load_file(self.totals_path)
         if saved:
             with self.status_lock:
                 snap = {"since": int(self.totals_since), "requests": self.requests_done, **self.totals}
                 merged = totals_add_saved(snap, saved)
-                for k in ("prompt", "reused", "written", "prompt_ms", "decode_ms"):
+                for k in self.totals:                          # every persisted key, the paired clocks included
                     if k in merged:
                         self.totals[k] = merged[k]
                 if "requests" in merged:
                     self.requests_done = merged["requests"]
                 self.totals_since = merged["since"]
+                conc = saved.get("conc_stats")
+                if isinstance(conc, dict):              # the scaling buckets close the same window as the counters
+                    self.accounting.conc_stats = totals_add_conc(conc, self.accounting.conc_stats)
             cli_set = pricing_cli or set()
             field_to_cli = {"cost_input_per_million": "cost_in",
                             "cost_output_per_million": "cost_out",
@@ -434,7 +440,7 @@ class ServiceCore:
         """Write the lifetime counters to disk after a request finishes.  Call with status_lock held."""
         if not self.totals_path or self._totals_broken:
             return
-        from serve.totals import totals_write_file, totals_with_cost
+        from serve.totals import totals_write_file, totals_with_cost, totals_conc_of
         try:
             snap = {"since": int(self.totals_since), "requests": self.requests_done, **self.totals}
             totals_with_cost(snap, self.cost_input_per_million, self.cost_output_per_million,
@@ -443,6 +449,7 @@ class ServiceCore:
             # file so it does not override "same as input" on reload.
             snap["cost_cache_write_per_million"] = self.cost_cache_write_per_million
             snap["cost_cache_hit_per_million"] = self.cost_cache_hit_per_million
+            snap["conc_stats"] = totals_conc_of(self.accounting.conc_stats)
             totals_write_file(self.totals_path, snap)
         except OSError as e:
             if not self._totals_broken:

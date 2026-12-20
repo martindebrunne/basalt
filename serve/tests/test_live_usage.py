@@ -92,7 +92,7 @@ class LiveRate(unittest.TestCase):
     def live(self, rows, now):
         """The live line for requests given as (slot, generated, max, started-ago, windows, window tokens)."""
         from types import SimpleNamespace
-        self.svc.engine = SimpleNamespace(batch=4)
+        self.svc.engine = SimpleNamespace(batch=4, max_context=CTX)
         self.svc.live_reqs = {}
         for i, (slot, n, mx, ago, w, wt) in enumerate(rows):
             st = {"busy": True, "slot": slot, "generated": n, "max_tokens": mx, "started": now - ago - 1,
@@ -103,19 +103,77 @@ class LiveRate(unittest.TestCase):
     def test_live_line_lists_every_generating_slot(self):
         now = time.time()
         self.assertEqual(self.live([(0, 454, 2048, 4.0, 150, 454)], now),
-                         "[server] live | s1 tg=454/2048 113.5t/s | total 114t/s")
+                         "[server] live | s1 tg=454/2048 113.5t/s | k=1 | total 114t/s")
         line = self.live([(0, 400, 2048, 4.0, 100, 400), (1, 300, 1024, 3.0, 0, 0), (2, 100, 512, 2.0, 50, 100),
                           (3, 0, 512, 1.0, 0, 0)], now)
         self.assertEqual(line, "[server] live | s1 tg=400/2048 100.0t/s | s2 tg=300/1024 100.0t/s | "
-                               "s3 tg=100/512 50.0t/s | s4 tg=0/512 0.0t/s | total 250t/s")
+                               "s3 tg=100/512 50.0t/s | s4 tg=0/512 0.0t/s | k=4 | total 250t/s")
         self.assertIsNone(self.live([], now))
         # just after the first token: no rate
         self.assertEqual(self.live([(0, 1, 100, 0.1, 1, 1)], now), "[server] live | s1 tg=1/100 | total --")
         self.assertEqual(self.live([(0, 10, 100, 2.0, 1, 1), (1, 1, 100, 0.1, 1, 1)], now),
                          "[server] live | s1 tg=10/100 5.0t/s | s2 tg=1/100 | total --")
         self.assertEqual(self.live([(0, 0, 100, 2.0, 0, 0)], now),
-                         "[server] live | s1 tg=0/100 0.0t/s | total 0t/s")
+                         "[server] live | s1 tg=0/100 0.0t/s | k=1 | total 0t/s")
         self.assertNotIn("acc=", self.live([(0, 454, 2048, 4.0, 150, 454)], now))      # exact figures only on the done line
+
+    def test_concurrency_stats_group_the_live_rates(self):
+        """live_line samples the aggregate decode rate by how many decode slots the engine occupied, on the shared accounting."""
+        now = time.time()
+        self.live([(0, 400, 2048, 4.0, 0, 0), (1, 300, 1024, 3.0, 0, 0)], now)     # two slots, 100 t/s each
+        self.assertEqual(self.svc.metrics()["conc_stats"], {"2": {"avg": 200.0, "max": 200.0, "n": 1}})
+        self.live([(2, 500, 1024, 5.0, 0, 0)], now)                                 # a solo row: its own bucket
+        self.assertEqual(self.svc.metrics()["conc_stats"]["1"], {"avg": 100.0, "max": 100.0, "n": 1})
+
+    def test_a_too_young_row_skips_the_sample(self):
+        """A sample needs every DECODING row aged past LIVE_MIN_S: a too-young one skips the tick, it does not
+        pull the average down.  A queued row (no slot) is not part of the sample, so it cannot spoil it."""
+        now = time.time()
+        self.live([(0, 400, 2048, 4.0, 0, 0), (1, 30, 1024, 0.1, 0, 0)], now)
+        self.assertEqual(self.svc.metrics()["conc_stats"], {})
+
+    def test_a_queued_row_does_not_key_the_sample(self):
+        """Behind a deep queue most open requests only wait: the sample keys on the DISTINCT decode slots the
+        engine occupies (a slot shared by several requests counts once), not on every open one, so the key stays
+        at the batch's size and the rate is the decoding requests' alone (100+75+50+25, the slotless 225 out)."""
+        now = time.time()
+        self.live([(0, 400, 2048, 4.0, 0, 0), (1, 300, 1024, 4.0, 0, 0), (2, 200, 512, 4.0, 0, 0),
+                   (3, 100, 512, 4.0, 0, 0), (None, 900, 2048, 4.0, 0, 0)], now)
+        self.assertEqual(self.svc.metrics()["conc_stats"], {"4": {"avg": 250.0, "max": 250.0, "n": 1}})
+
+    def test_a_shared_slot_counts_once(self):
+        """The axis is the occupied decode slots, not the requests riding them: two requests sharing one slot key
+        the sample on 1, and their rates still sum into it (100 + 75 t/s on that single occupied slot).  In production
+        _slot_of keeps a slot to its end (service.py:1641-1649), so a slot can be held by two requests at once."""
+        now = time.time()
+        self.live([(0, 400, 2048, 4.0, 0, 0), (0, 300, 1024, 4.0, 0, 0)], now)
+        self.assertEqual(self.svc.metrics()["conc_stats"], {"1": {"avg": 175.0, "max": 175.0, "n": 1}})
+
+    def test_a_too_young_queued_row_does_not_spoil_the_sample(self):
+        """The freshness rule guards the sample's own rows: a queued row (no slot) too young for a rate is not
+        part of it, so it skips nothing."""
+        now = time.time()
+        self.live([(0, 400, 2048, 4.0, 0, 0), (1, 300, 1024, 4.0, 0, 0), (2, 200, 512, 4.0, 0, 0),
+                   (3, 100, 512, 4.0, 0, 0), (None, 30, 2048, 0.1, 0, 0)], now)
+        self.assertEqual(self.svc.metrics()["conc_stats"], {"4": {"avg": 250.0, "max": 250.0, "n": 1}})
+
+    def test_the_live_line_total_counts_every_generating_request(self):
+        """The line's total sums every generating request, the slotless one included; only conc_stats is keyed
+        on the distinct decode slots the engine occupies."""
+        now = time.time()
+        line = self.live([(0, 400, 2048, 4.0, 0, 0), (1, 300, 1024, 4.0, 0, 0), (2, 200, 512, 4.0, 0, 0),
+                          (3, 100, 512, 4.0, 0, 0), (None, 900, 2048, 4.0, 0, 0)], now)
+        self.assertIn("total 475t/s", line)        # 100+75+50+25 decoding, plus the slotless row's 225
+        self.assertEqual(self.svc.metrics()["conc_stats"], {"4": {"avg": 250.0, "max": 250.0, "n": 1}})
+
+    def test_concurrency_stats_outlive_the_engine(self):
+        """The scaling figures live with the totals window, not the engine: a restarted engine keeps them,
+        and only --totals-reset (or the console's reset) closes the window."""
+        now = time.time()
+        self.live([(0, 400, 2048, 4.0, 0, 0)], now)
+        self.assertEqual(len(self.svc.metrics()["conc_stats"]), 1)
+        self.svc.engine.gen = 99
+        self.assertEqual(len(self.svc.metrics()["conc_stats"]), 1)
 
     def test_the_engine_counts_windows_per_thread(self):
         eng = ProcessEngine.__new__(ProcessEngine)
@@ -619,6 +677,9 @@ class UsageAndStatus(unittest.TestCase):
         self.assertEqual(s["last_timings"]["cache_n"], ClockedEngine.REUSED)
         self.assertIn("at", s["last_timings"])
         self.assertIsNone(s["context"]["elastic_kv_ceiling"])             # an engine without an elastic KV
+        self.assertIsInstance(s["process_started"], int)
+        self.assertGreaterEqual(s["process_uptime_s"], 0)
+        self.assertEqual(s["conc_stats"], {})
 
     def test_v1_status_elastic_kv_ceiling(self):
         """The ceiling is the engine's latest INFO elastic_kv_ceiling, as it moves."""

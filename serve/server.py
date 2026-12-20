@@ -934,6 +934,8 @@ def main() -> int:
                 time.sleep(2)
                 rc = 1
                 raise KeyboardInterrupt
+            if a.quit_file and os.path.isfile(a.quit_file):   # a supervisor's stop file: the same path as Ctrl+C
+                raise KeyboardInterrupt
     except KeyboardInterrupt:
         stopped.set()
         if not rc:

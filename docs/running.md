@@ -181,15 +181,19 @@ Under it, the tabs (the number keys in order, `L` for the logs, or `#tab=req|sta
 
 - Requests: the queue (each waiting request's API, prompt tokens and wait) and the recent requests, one row each: time, id,
   the model (several loaded) and slot (several slots), endpoint, duration, prompt tokens, the share from cache, prefill rate,
-  time to first token, output tokens and rate, and with a drafter or routed experts, drafting and where the experts were served.
-- Stats: tokens per request, the last request, the best since the server started, the conversation cache (`conversation`:
-  `parked`, `bytes`, `evictions`, `refused`, `restored`, `restored_ms`) and the totals (`totals`), including when counting began. Saved totals can span previous runs.
+  time to first token, output tokens and rate, and with a drafter or routed experts, drafting and where the experts were served,
+  with the tokens-per-request chart beside the list.
+- Stats: tokens per request, the last request, the best since the engine last loaded, the throughput by concurrency (sampled
+  from the live decode, kept over the totals window), the conversation cache (`conversation`: `parked`, `bytes`, `evictions`,
+  `refused`, `restored`, `restored_ms`, `restores_ram`, `restores_disk`) and the totals (`totals`), including when counting
+  began. Saved totals can span previous runs.
 - Slots: a card per slot with its current request, or for an idle slot its last one, its context and its drafting; past four
   slots, compact rows. With no model loaded the cards stay, empty.
-- Hardware: each card's load, power, temperature, VRAM and PCIe traffic, and the CPU, RAM, disk reads, experts in VRAM, driver and
-  uptime.
-- Logs: the console lines, all or warnings only. The engine's long cache lines are shown short (`cache: restored 187k tokens in
-  912 ms`); the log and `/api/logs` keep the raw line. The footer always shows the newest line and the request and token totals.
+- Hardware: each card's load, power, temperature, VRAM and PCIe traffic, and the CPU, RAM, disk reads, experts in VRAM, driver,
+  the process uptime with its start time, and when the engine last became ready.
+- Logs: the console lines, all or warnings only, with the buffer's range (how many lines it holds and from when to when) and the
+  lines lost since start. The engine's long cache lines are shown short (`cache: restored 187k tokens in 912 ms`); the log and
+  `/api/logs` keep the raw line. The footer always shows the newest line and the request and token totals.
 
 The engine's own figures, which the server asks for with `STATS` once the engine is ready:
 

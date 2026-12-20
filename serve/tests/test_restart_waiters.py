@@ -74,15 +74,32 @@ class RestartWaiters(unittest.TestCase):
         self.kill()
         restarter = threading.Thread(target=e.restart)               # what ensure_loaded does for the next request
         restarter.start()
-        time.sleep(0.2)
+        deadline = time.time() + 20                              # the restart's flags are the barrier, not a sleep
+        while not (getattr(e, "loading", False) or getattr(e, "starting", False)) and time.time() < deadline:
+            time.sleep(0.02)
+        entry = {}
+        entry_th = threading.Thread(target=self.entry_generate, args=(entry,))   # a request arriving mid-reload
+        entry_th.start()
         e.ctl.release()                                              # the request that held the lines is gone
         restarter.join(120)
         self.joined(threads)
+        entry_th.join(60)
+        self.assertFalse(entry_th.is_alive(), "an entry waiter hung")
+        self.assertEqual(entry.get("r"), "ok")
         self.assertEqual(out, {i: ("ok", "ok, done.") for i in range(3)})
         self.assertIsNot(e.proc, old_proc)
         self.assertIs(e.slot_cv, cv)                                 # the same condition variable and lock
         self.assertIs(e.ctl, ctl)
         self.clean()
+
+    def entry_generate(self, out):
+        """A request that reaches generate while the reload is in flight: it waits for the new engine, not a 503."""
+        try:
+            for _ in self.engine.generate_batched([1, 2, 3], 4, None, threading.Event()):
+                pass
+            out["r"] = "ok"
+        except Exception as e:      # noqa: BLE001 - reported by the assertions
+            out["r"] = repr(e)
 
     def test_waiters_go_on_with_the_new_engine_2_slots(self):
         self.go_on(2)
