@@ -64,6 +64,11 @@ void native_quant_h(const NativeFmt& f, const float* h, void* dst);
 /// NVFP4 blobs end in FP32 {s_gate, s_up, s_down, 0}: the scale tail's byte count.
 inline constexpr size_t kNvfp4Tail = 16;
 
+/// The blob carries one FP32 {gate, up, down, 0} tail. Only NVFP4 projections use their scale.
+constexpr size_t native_scale_bytes(int gu, int down) noexcept {
+    return gu == GGML_TYPE_NVFP4 || down == GGML_TYPE_NVFP4 ? kNvfp4Tail : 0;
+}
+
 /// ff[t][r] = swiglu(gate_r . a[t], up_r . a[t]) for rows r in [r0, r1), `nt` tokens, the layer's SwiGLU (swiglu.hpp;
 /// NVFP4: gate and up times s_gate and s_up first).  EXL3: the 128-row blocks that start in [r0, r1), here and in
 /// native_down_rows.
