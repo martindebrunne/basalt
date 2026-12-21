@@ -52,6 +52,7 @@ struct ExpertTierSpec {
         float gate_softcap = 0;   ///< > 0: SiTU-GLU softcap on gate (cg * tanh(g/cg) * sigmoid(g))
         float up_softcap = 0;     ///< > 0: SiTU-GLU softcap on up (cu * tanh(u/cu))
         bool gelu = false;        ///< the GELU gate (tanh form) in place of the SwiGLU
+        float relu2 = 0;          ///< > 0: gateless experts, blob [up | down], h = relu(c tanh(u / c))^2 with c = relu2
         /// v8: optional per-expert types, relative offsets inside the layer, and exact blob sizes. Empty for uniform.
         std::vector<int> expert_gu_type{}, expert_up_type{}, expert_d_type{};
         std::vector<uint64_t> expert_offset{}, expert_bytes{};
@@ -72,6 +73,15 @@ struct ExpertTierSpec {
     int diag_tier_ram = -1, diag_tier_vram = -1;   ///< fixed experts per layer (-1: sized from free memory)
     bool diag_tier_frozen = false;
     int vram_reserve_mib = 0, peer_reserve_mib = 600;
+    /// The bytes of a KV floor (--kv-pool full|N) held on the main card before the tier is sized, and of one conversation of
+    /// the whole context there.
+    uint64_t kv_floor_bytes = 0, kv_floor_one_conv = 0;
+    /// Optional extra peer VRAM held free beside `peer_reserve_mib` for model-specific peer prefill buffers. 0: none.
+    uint64_t peer_prefill_reserve_bytes = 0;
+    std::vector<int> peer_reserves_mib;
+    int peer_reserve_for(size_t peer) const {
+        return peer < peer_reserves_mib.size() ? peer_reserves_mib[peer] : peer_reserve_mib;
+    }
     int expert_cache = 0;
     uint64_t resident_budget = 0;
     int pool_workers = 0;
