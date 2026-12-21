@@ -3944,6 +3944,13 @@ void gated_mlp_clamped(const NativeExpertLayout& L, float swiglu_limit, const vo
     grouped_impl<Act::Clamp>(L, ptr, start, ng, dst, tok, 1, n_tok, x_q8_1, scratch, out, stream, 0, swiglu_limit);
 }
 
+void native_expert_gateless(NativeExpertLayout& L, float cap) {
+    L.relu2_cap = cap;
+    L.up_off = 0;
+    L.down_off = (size_t) L.n_ff * L.up_row;
+    L.bytes = L.down_off + (size_t) L.n_embd * L.d_row + cpu::native_scale_bytes(L.gu_type, L.d_type);
+}
+
 #endif  // IQ_DEV_ONLY
 
 }  // namespace basalt::kernels

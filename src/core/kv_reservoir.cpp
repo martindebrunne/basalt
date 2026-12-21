@@ -6,7 +6,11 @@ namespace basalt::core {
 
 PageSource vmm_page_source() {
     PageSource s;
-    s.create = [](uint64_t bytes, bool* oom) { return vmm::create(bytes, oom); };
+    s.create = [](uint64_t bytes, bool* oom) {
+        unsigned long long r = vmm::create(bytes);
+        if (oom) *oom = (r == 0);
+        return r;
+    };
     s.release = [](unsigned long long h) { vmm::release(h); };
     return s;
 }
