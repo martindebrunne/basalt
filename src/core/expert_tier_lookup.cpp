@@ -54,7 +54,6 @@ void ExpertTier::apply(const PeerMove& m) {
 // A layer's copies were claimed after its last lookup and before anything else reads its places: they land together,
 // in the order they were claimed, before its next lookup.
 void ExpertTier::land(int layer) {
-    finish_bulk();
     if (tier_failed_) return;
     issue(layer, 0);
     size_t keep = 0;
@@ -85,7 +84,6 @@ void ExpertTier::land(int layer) {
 }
 
 void ExpertTier::land_all() {
-    finish_bulk();
     issue(-1, kAllPieces);
     for (const Pending& p : pending_) {
         if (const cudaError_t ce = cudaEventSynchronize(events_[(size_t) p.event]); ce != cudaSuccess)
