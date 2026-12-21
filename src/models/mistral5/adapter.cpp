@@ -11,6 +11,7 @@
 #include "pretok_cased.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace basalt::models::mistral5 {
 namespace {
@@ -73,6 +74,12 @@ public:
         if (row.id != model::Flag::draft_vocab) return false;
         draft_vocab_file() = value.text;
         return true;
+    }
+    // this base parses a model's own flags through the adapter, as qwen4exp/flags.cpp does for its models
+    bool parse_flag(const std::string& name, model::FlagArgs& args, program::CommonOptions& o, int& code) const override {
+        if (name == "--kv") { o.kv = args.next("--kv"); return true; }
+        if (name == "--kv-resident") { o.kv_resident = std::atoll(args.next("--kv-resident")); return true; }
+        return false;
     }
     std::optional<int> finish_flags(program::CommonOptions& o) const override {
         if (const auto code = model::check_kv(kv_formats(), o.kv, "basalt mistral5")) return code;
