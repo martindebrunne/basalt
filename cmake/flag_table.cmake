@@ -4,8 +4,12 @@
 # the rows carry the table's SHA-256 and a table they were not written from stops the configure.
 set(_flag_table ${CMAKE_CURRENT_SOURCE_DIR}/data/flags.toml)
 set(_flag_rows ${CMAKE_CURRENT_SOURCE_DIR}/include/basalt/model/flag_table.inc)
-file(SHA256 ${_flag_table} _flag_table_sha)
+# the table's sha is taken over LF-normalized bytes: a checkout that converts line endings keeps the guard true
+file(READ ${_flag_table} _flag_table_raw)
+string(REPLACE "\r\n" "\n" _flag_table_raw "${_flag_table_raw}")
+string(SHA256 _flag_table_sha "${_flag_table_raw}")
 file(STRINGS ${_flag_rows} _flag_rows_stamp REGEX "^// table sha256 " LIMIT_COUNT 1)
+string(STRIP _flag_rows_stamp _flag_rows_stamp)
 if(NOT _flag_rows_stamp STREQUAL "// table sha256 ${_flag_table_sha}")
   message(FATAL_ERROR "include/basalt/model/flag_table.inc was not written from this data/flags.toml: "
                       "run python3 tools/flags/gen.py and commit what it writes")
@@ -14,6 +18,7 @@ endif()
 string(REPLACE ";" "," _flag_models "${BASALT_BUILTIN_MODELS}")
 string(SHA256 _flag_models_sha "${_flag_models}")
 file(STRINGS ${_flag_rows} _flag_models_stamp REGEX "^// models sha256 " LIMIT_COUNT 1)
+string(STRIP _flag_models_stamp _flag_models_stamp)
 if(NOT _flag_models_stamp STREQUAL "// models sha256 ${_flag_models_sha}")
   message(FATAL_ERROR "include/basalt/model/flag_table.inc was written for another list of models than "
                       "cmake/models.cmake's: run python3 tools/flags/gen.py and commit what it writes")
