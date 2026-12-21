@@ -9,6 +9,8 @@
 // (`kNativeActF32`) and the kernels do the rest; their rows come in blocks of 128.
 #pragma once
 
+#include "basalt/ggml/ggml.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
