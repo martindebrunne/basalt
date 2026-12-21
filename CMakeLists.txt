@@ -110,6 +110,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/cmake/platform.cmake)
 
 # BASALT_MODELS: which models this build contains (required).
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/models.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/flag_table.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/engine_flags.cmake)
 
 # The application manifest, for every program that names a file path in its command line. Windows decodes argv and
@@ -1069,6 +1070,9 @@ target_link_libraries(expert_tier PUBLIC model tiers peer_share mmq core kernels
 if(BASALT_MODEL_QWEN4EXP)
 include(src/models/qwen4exp/qwen4exp.cmake)
 endif()
+if(BASALT_MODEL_MISTRAL5)
+include(src/models/mistral5/mistral5.cmake)
+endif()
 if(BUILD_TESTING)
   if(BASALT_MODEL_QWEN4EXP)
   add_executable(file_expert_source_test tests/core/file_expert_source_test.cpp)
@@ -1285,6 +1289,9 @@ add_library(engine_session STATIC src/program/engine_session.cpp src/program/loa
 target_include_directories(engine_session PUBLIC include)
 find_package(Threads REQUIRED)
 target_link_libraries(engine_session PUBLIC platform model_file kernels_cpu Threads::Threads)   # the pool's sizing rule (auto_pool_workers)
+add_library(session_core STATIC src/core/head_draws.cpp)
+target_include_directories(session_core PUBLIC include PRIVATE ${_gpu_include_directories})
+target_link_libraries(session_core PUBLIC kernels core warnings ${_gpu_runtime_target})
 # the flight recorder over the trace rings (trace_recorder.hpp): its thread and its JSON dumps (CPU only)
 add_library(trace_recorder STATIC src/core/trace_recorder.cpp)
 target_include_directories(trace_recorder PUBLIC include)
@@ -1298,7 +1305,7 @@ target_link_libraries(grammar PRIVATE warnings)
 # the C++ byte-level BPE tokenizer the engine runs on request text (CPU only)
 add_library(tokenizer STATIC src/program/tokenizer/bpe.cpp
             src/program/tokenizer/unicode_flags.cpp src/program/tokenizer/pretok_qwen35.cpp
-            src/program/tokenizer/pretok_glm4.cpp)
+            src/program/tokenizer/pretok_glm4.cpp src/program/tokenizer/pretok_cased.cpp)
 target_include_directories(tokenizer PUBLIC include PRIVATE src/program/tokenizer)
 target_link_libraries(tokenizer PRIVATE warnings)
 if(BUILD_TESTING)
