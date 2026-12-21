@@ -400,6 +400,8 @@ public:
     void probe_env(program::ProbeEnv& env);
     /// How many experts live on the peer card only, for a model that splits its prompt passes.
     int peer_homes() const { return homes_.peer; }
+    /// Which card a layer's experts live on, for a model that splits its prompt passes per card.
+    int peer_card_index(int layer) const { return peers_.empty() ? -1 : layer_card_[(size_t) layer]; }
 
 private:
     bool plan_ext(std::string& err);
