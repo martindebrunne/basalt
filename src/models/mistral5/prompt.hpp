@@ -120,6 +120,7 @@ private:
     uint16_t* xb_ = nullptr;                         // a BF16 product's input rows
     void* blas_ = nullptr;                           // cublasHandle_t
     int blas_device_ = -1;                           // the device the handle was created on
+    int gemm_variant_ = 0;                           // the stream/workspace configuration the first product passed on
     void* blas_ws_ = nullptr;
     ExpertBufs eb_;
     void* xq_lat_ = nullptr;

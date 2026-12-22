@@ -413,8 +413,27 @@ void PromptPath::gemm_xb(const uint16_t* w, int64_t n_out, int64_t K, int rows, 
     if (const cudaError_t pending = cudaGetLastError())
         basalt::log::warn("basalt mistral5", "prompt bf16: %s was pending before the product", cudaGetErrorString(pending));
     const cublasHandle_t h = (cublasHandle_t) blas_;
-    cublasSetStream(h, st);
-    cublasSetWorkspace(h, blas_ws_, kBlasWorkspace);
+    const auto apply = [&](int variant) {
+        switch (variant) {
+            case 1:
+                cublasSetStream(h, st);
+                cublasSetWorkspace(h, nullptr, 0);
+                break;
+            case 2:
+                cublasSetStream(h, nullptr);
+                cublasSetWorkspace(h, nullptr, 0);
+                break;
+            case 3:
+                cublasSetStream(h, nullptr);
+                cublasSetWorkspace(h, blas_ws_, kBlasWorkspace);
+                break;
+            default:
+                cublasSetStream(h, st);
+                cublasSetWorkspace(h, blas_ws_, kBlasWorkspace);
+                break;
+        }
+    };
+    apply(gemm_variant_);
     const float one = 1.0f, beta = accumulate ? 1.0f : 0.0f;
     const auto product = [&]() {
         return cublasGemmEx(h, CUBLAS_OP_T, CUBLAS_OP_N, (int) n_out, rows, (int) K, &one, w, CUDA_R_16BF, (int) K,
@@ -422,6 +441,7 @@ void PromptPath::gemm_xb(const uint16_t* w, int64_t n_out, int64_t K, int rows, 
                             CUBLAS_GEMM_DEFAULT);
     };
     cublasStatus_t e = product();
+    int variant = gemm_variant_;
     if (e != CUBLAS_STATUS_SUCCESS) {
         int cur = -1;
         cudaGetDevice(&cur);
@@ -430,11 +450,19 @@ void PromptPath::gemm_xb(const uint16_t* w, int64_t n_out, int64_t K, int rows, 
                           (int) e, cur, blas_device_, (long long) n_out, rows, (long long) K, (const void*) w, (const void*) xb_,
                           (void*) y);
         cudaSetDevice(blas_device_);
-        e = product();
-        if (e != CUBLAS_STATUS_SUCCESS)
-            throw std::runtime_error("mistral5 prompt bf16: cuBLAS status " + std::to_string((int) e));
-        basalt::log::warn("basalt mistral5", "prompt bf16: the product passed on the handle's device");
-        cudaSetDevice(cur);
+        for (variant = gemm_variant_ + 1; variant <= 3 && e != CUBLAS_STATUS_SUCCESS; ++variant) {
+            apply(variant);
+            e = product();
+        }
+    }
+    if (e != CUBLAS_STATUS_SUCCESS)
+        throw std::runtime_error("mistral5 prompt bf16: cuBLAS status " + std::to_string((int) e));
+    if (variant != gemm_variant_) {
+        gemm_variant_ = variant;
+        basalt::log::warn("basalt mistral5",
+                          "prompt bf16: the product passed on variant %d (0 stream+pool workspace, 1 managed workspace, "
+                          "2 default stream+managed, 3 default stream+pool workspace)",
+                          variant);
     }
 }
 
