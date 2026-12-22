@@ -180,11 +180,14 @@ bool gpu_main_supported(const GpuCard& c) { return c.cc_major == 0 || core::cuda
 // a peer card of any other pre-Blackwell arch (or an sm_89 card without PEER_ADA) is rejected here
 // rather than failing later with 'no kernel image' at the first peer launch.
 bool gpu_peer_supported(const GpuCard& c) {
+    if (c.cc_major == 0 || core::cuda_cc_is_ours(c.cc_major, c.cc_minor)) return true;
 #if defined(BASALT_PEER_ADA)
-    return c.cc_major == 0 || core::cuda_cc_is_ours(c.cc_major, c.cc_minor) || (c.cc_major == 8 && c.cc_minor == 9);
-#else
-    return c.cc_major == 0 || core::cuda_cc_is_ours(c.cc_major, c.cc_minor);
+    if (c.cc_major == 8 && c.cc_minor == 9) return true;
 #endif
+#if defined(BASALT_PEER_AMPERE)
+    if (c.cc_major == 8 && (c.cc_minor == 6 || c.cc_minor == 0)) return true;
+#endif
+    return false;
 }
 
 std::string gpu_label(const std::vector<GpuCard>& visible, int index) {
