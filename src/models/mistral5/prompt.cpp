@@ -108,6 +108,35 @@ bool PromptPath::init(std::string& err) {
     }
     blas_ = h;
     cublasSetMathMode(h, CUBLAS_DEFAULT_MATH);
+    // qwen4exp warms its handle before the first prompt: each cuBLAS kernel loads on its first
+    // launch, and the first launch here would otherwise land on the first chunk's first product.
+    // Warm the two shapes a prompt chunk's router and lat-down take, at a chunk's rows.
+    {
+        const Geometry& g = m_.geo();
+        const int warm_rows = 1024;
+        uint16_t* w = nullptr;
+        uint16_t* x = nullptr;
+        float* y = nullptr;
+        const bool ok = cudaMalloc((void**) &w, (size_t) g.n_expert * g.n_embd * 2) == cudaSuccess &&
+                        cudaMalloc((void**) &x, (size_t) warm_rows * g.n_embd * 2) == cudaSuccess &&
+                        cudaMalloc((void**) &y, (size_t) warm_rows * g.n_expert * 4) == cudaSuccess;
+        if (ok) {
+            const float one = 1.0f, zero = 0.0f;
+            for (const int64_t n_out : {(int64_t) g.n_expert, (int64_t) g.n_latent}) {
+                const cublasStatus_t s = cublasGemmEx(h, CUBLAS_OP_T, CUBLAS_OP_N, (int) n_out, warm_rows, (int) g.n_embd,
+                                                      &one, w, CUDA_R_16BF, (int) g.n_embd, x, CUDA_R_16BF, (int) g.n_embd,
+                                                      &zero, y, CUDA_R_32F, (int) n_out, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT);
+                if (s != CUBLAS_STATUS_SUCCESS)
+                    basalt::log::warn("basalt mistral5", "prompt path cuBLAS warm-up: status %d", (int) s);
+            }
+            (void) cudaDeviceSynchronize();
+        } else {
+            (void) cudaGetLastError();   // no room for the warm-up: the first prompt pays the loads
+        }
+        if (w) cudaFree(w);
+        if (x) cudaFree(x);
+        if (y) cudaFree(y);
+    }
     return open_bounce(err);
 }
 
@@ -406,6 +435,8 @@ void PromptPath::bf16(const uint16_t* w, int64_t n_out, int64_t K, const float* 
 // y [rows][ld_y] (+)= xb_ [rows][K] . w^T on the BF16 tensor cores, FP32 accumulation.
 void PromptPath::gemm_xb(const uint16_t* w, int64_t n_out, int64_t K, int rows, float* y, int64_t ld_y, bool accumulate,
                          cudaStream_t st) {
+    if (const cudaError_t pending = cudaGetLastError())
+        basalt::log::warn("basalt mistral5", "prompt bf16: %s was pending before the product", cudaGetErrorString(pending));
     const cublasHandle_t h = (cublasHandle_t) blas_;
     cublasSetStream(h, st);
     cublasSetWorkspace(h, blas_ws_, kBlasWorkspace);
