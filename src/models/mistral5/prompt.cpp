@@ -107,6 +107,9 @@ bool PromptPath::init(std::string& err) {
         return false;
     }
     blas_ = h;
+    int dev = -1;
+    cudaGetDevice(&dev);
+    blas_device_ = dev;
     cublasSetMathMode(h, CUBLAS_DEFAULT_MATH);
     if (!open_bounce(err)) return false;
     return true;
@@ -413,10 +416,26 @@ void PromptPath::gemm_xb(const uint16_t* w, int64_t n_out, int64_t K, int rows, 
     cublasSetStream(h, st);
     cublasSetWorkspace(h, blas_ws_, kBlasWorkspace);
     const float one = 1.0f, beta = accumulate ? 1.0f : 0.0f;
-    const cublasStatus_t e = cublasGemmEx(h, CUBLAS_OP_T, CUBLAS_OP_N, (int) n_out, rows, (int) K, &one, w, CUDA_R_16BF, (int) K,
-                                          xb_, CUDA_R_16BF, (int) K, &beta, y, CUDA_R_32F, (int) ld_y, CUBLAS_COMPUTE_32F,
-                                          CUBLAS_GEMM_DEFAULT);
-    if (e != CUBLAS_STATUS_SUCCESS) throw std::runtime_error("mistral5 prompt bf16: cuBLAS status " + std::to_string((int) e));
+    const auto product = [&]() {
+        return cublasGemmEx(h, CUBLAS_OP_T, CUBLAS_OP_N, (int) n_out, rows, (int) K, &one, w, CUDA_R_16BF, (int) K,
+                            xb_, CUDA_R_16BF, (int) K, &beta, y, CUDA_R_32F, (int) ld_y, CUBLAS_COMPUTE_32F,
+                            CUBLAS_GEMM_DEFAULT);
+    };
+    cublasStatus_t e = product();
+    if (e != CUBLAS_STATUS_SUCCESS) {
+        int cur = -1;
+        cudaGetDevice(&cur);
+        basalt::log::warn("basalt mistral5",
+                          "prompt bf16: status %d on device %d with the handle's %d, n_out=%lld rows=%d K=%lld, w=%p xb=%p y=%p",
+                          (int) e, cur, blas_device_, (long long) n_out, rows, (long long) K, (const void*) w, (const void*) xb_,
+                          (void*) y);
+        cudaSetDevice(blas_device_);
+        e = product();
+        if (e != CUBLAS_STATUS_SUCCESS)
+            throw std::runtime_error("mistral5 prompt bf16: cuBLAS status " + std::to_string((int) e));
+        basalt::log::warn("basalt mistral5", "prompt bf16: the product passed on the handle's device");
+        cudaSetDevice(cur);
+    }
 }
 
 void PromptPath::route(const float* x, int rows, const uint16_t* router, const float* bias, const bk::RouterArgs& ra,
