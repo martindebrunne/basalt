@@ -108,6 +108,7 @@ bool PromptPath::init(std::string& err) {
     }
     blas_ = h;
     cublasSetMathMode(h, CUBLAS_DEFAULT_MATH);
+    if (!open_bounce(err)) return false;
     // qwen4exp warms its handle before the first prompt: each cuBLAS kernel loads on its first
     // launch, and the first launch here would otherwise land on the first chunk's first product.
     // Warm the two shapes a prompt chunk's router and lat-down take, at a chunk's rows.
@@ -137,7 +138,7 @@ bool PromptPath::init(std::string& err) {
         if (x) cudaFree(x);
         if (y) cudaFree(y);
     }
-    return open_bounce(err);
+    return true;
 }
 
 // The bytes of the buffers alloc_all takes (the staging apart).
