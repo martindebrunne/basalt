@@ -958,6 +958,7 @@ if(BASALT_PEER_ARCH_FLAGS)
     src/models/deepseek41/prefill_ffn.cu   # swiglu_split_clamped: the activation of DeepSeek's peer prompt share
     src/models/hy4flash/kernels/ops.cu     # swiglu_split_clamped: the activation of Hy4-flash's peer prompt share
     src/models/qwen4exp/kernels/kv_stream.cu   # kv_ring_table: the prompt-split test places the KV on the tier card, so the ring table needs the peer archs too
+    src/kernels/cuda/moe_tile.cu               # rows_xh and the tile kernels: the peer card runs the native expert pool's tiles, so they need the peer archs too
     PROPERTIES COMPILE_OPTIONS "${BASALT_PEER_ARCH_FLAGS}")
 endif()
 
