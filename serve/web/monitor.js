@@ -25,7 +25,8 @@ const sec = s => typeof s !== "number" ? null : s < 60 ? BTI18N.t('monitor.secon
 const ms = s => typeof s !== "number" ? null : s < 1 ? BTI18N.t('monitor.milliseconds', { n: Math.round(s * 1000) }) : BTI18N.t('monitor.seconds', { n: s.toFixed(2) });
 const clock = t => new Date(t * 1000).toLocaleTimeString(BTI18N.tag, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 const wall = r => r.wallclock_s ?? Date.now() / 1000 - r.started_at;
-const set = (el, html) => { if (el._h !== html) { el.innerHTML = html; el._h = html; } };
+const scrollKids = root => (root.querySelectorAll ? [...root.querySelectorAll("*")] : []).filter(d => { const o = getComputedStyle(d).overflowY; return o === "auto" || o === "scroll"; });
+const set = (el, html) => { if (el._h !== html) { const top = el.scrollTop, kids = scrollKids(el).map(d => d.scrollTop); el.innerHTML = html; el._h = html; el.scrollTop = top; scrollKids(el).forEach((d, i) => { if (i < kids.length) d.scrollTop = kids[i]; }); } };   // a redraw keeps the reader's place, in the pane and its scrolling columns
 const headers = () => apiKey() ? { Authorization: `Bearer ${apiKey()}` } : {};
 const phone = () => matchMedia("(max-width: 760px)").matches;
 // several models loaded (the state stream then carries each one's run): each row names its model
