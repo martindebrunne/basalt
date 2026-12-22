@@ -479,23 +479,11 @@ window.BASALT_LOCALES.tr = {
   "ui.rateAgo": "{rate} tok/s · {ago} sn önce",
   "ui.rateNow": "{rate} tok/s · şimdi",
   "ui.seconds": "{n} sn",
-},
-  states: {
-  "idle": "Boşta",
-  "generating": "Üretiyor",
-  "reading": "Okuyor",
-  "loading": "Yükleniyor",
-  "unloaded": "Kaldırıldı",
-  "asleep": "Uyuyor",
-  "starting": "Başlıyor",
-  "failed": "Başarısız",
-  "queued": "Kuyrukta",
-  "completed": "Tamamlandı",
-  "error": "Hata",
   "requests.onDisk": "Diskte",
   "requests.onDiskLine": "{n} sohbet · {gib} GiB",
   "requests.restoredFrom": "Geri yükleme kaynağı",
   "requests.restoredFromLine": "RAM'den {ram} · diskten {disk}",
+  "requests.uptime": "Çalışma süresi",
   "perf.title": "Eşzamanlılığa göre verim",
   "perf.atOnce": "Aynı anda",
   "perf.total": "Toplam t/s",
@@ -522,5 +510,18 @@ window.BASALT_LOCALES.tr = {
   "logs.noErrors": "Sunucu başladığından beri hata yok.",
   "logs.noWarnOrErr": "Sunucu başladığından beri uyarı veya hata yok.",
   "models.unloadTitle": "{id} boşaltılır; sonraki istek yeniden yükler"
+},
+  states: {
+  "idle": "Boşta",
+  "generating": "Üretiyor",
+  "reading": "Okuyor",
+  "loading": "Yükleniyor",
+  "unloaded": "Kaldırıldı",
+  "asleep": "Uyuyor",
+  "starting": "Başlıyor",
+  "failed": "Başarısız",
+  "queued": "Kuyrukta",
+  "completed": "Tamamlandı",
+  "error": "Hata"
 }
 };

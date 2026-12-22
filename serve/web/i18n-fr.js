@@ -478,24 +478,12 @@ window.BASALT_LOCALES.fr = {
   "ui.minutes": "{n} min",
   "ui.rateAgo": "{rate} tok/s · il y a {ago} s",
   "ui.rateNow": "{rate} tok/s · maintenant",
-  "ui.seconds": "{n} s"
-},
-  states: {
-  "idle": "Au repos",
-  "generating": "Génération",
-  "reading": "Lecture",
-  "loading": "Chargement",
-  "unloaded": "Déchargé",
-  "asleep": "En veille",
-  "starting": "Démarrage",
-  "failed": "Échec",
-  "queued": "En attente",
-  "completed": "Terminée",
-  "error": "Erreur",
+  "ui.seconds": "{n} s",
   "requests.onDisk": "Sur le disque",
   "requests.onDiskLine": "{n} chat · {gib} GiB",
   "requests.restoredFrom": "Restauré depuis",
   "requests.restoredFromLine": "{ram} depuis la RAM · {disk} depuis le disque",
+  "requests.uptime": "Disponibilité",
   "perf.title": "Débit par concurrence",
   "perf.atOnce": "À la fois",
   "perf.total": "Total t/s",
@@ -522,5 +510,18 @@ window.BASALT_LOCALES.fr = {
   "logs.noErrors": "Aucune erreur depuis le démarrage du serveur.",
   "logs.noWarnOrErr": "Aucun avertissement ni aucune erreur depuis le démarrage du serveur.",
   "models.unloadTitle": "Décharger {id} ; la prochaine requête le recharge"
+},
+  states: {
+  "idle": "Au repos",
+  "generating": "Génération",
+  "reading": "Lecture",
+  "loading": "Chargement",
+  "unloaded": "Déchargé",
+  "asleep": "En veille",
+  "starting": "Démarrage",
+  "failed": "Échec",
+  "queued": "En attente",
+  "completed": "Terminée",
+  "error": "Erreur"
 }
 };

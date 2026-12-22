@@ -84,6 +84,7 @@ window.BASALT_LOCALES.en = {
   "requests.onDiskLine": "{n} chat · {gib} GiB",
   "requests.restoredFrom": "Restored from",
   "requests.restoredFromLine": "{ram} from RAM · {disk} from disk",
+  "requests.uptime": "Uptime",
   "requests.totals": "Totals",
   "perf.title": "Throughput by concurrency",
   "perf.atOnce": "At once",

@@ -478,24 +478,12 @@ window.BASALT_LOCALES.ar = {
   "ui.minutes": "{n} د",
   "ui.rateAgo": "منذ {ago} ث · {rate} tok/s",
   "ui.rateNow": "الآن · {rate} tok/s",
-  "ui.seconds": "{n} ث"
-},
-  states: {
-  "idle": "خامل",
-  "generating": "جارٍ التوليد",
-  "reading": "جارٍ القراءة",
-  "loading": "جارٍ التحميل",
-  "unloaded": "غير محمّل",
-  "asleep": "في وضع السكون",
-  "starting": "جارٍ البدء",
-  "failed": "فشل",
-  "queued": "في الانتظار",
-  "completed": "اكتمل",
-  "error": "خطأ",
+  "ui.seconds": "{n} ث",
   "requests.onDisk": "على القرص",
   "requests.onDiskLine": "{n} محادثة · {gib} GiB",
   "requests.restoredFrom": "مستعاد من",
   "requests.restoredFromLine": "{ram} من RAM · {disk} من القرص",
+  "requests.uptime": "مدة التشغيل",
   "perf.title": "الإنتاجية حسب التزامن",
   "perf.atOnce": "في وقت واحد",
   "perf.total": "المجموع ت/ث",
@@ -522,5 +510,18 @@ window.BASALT_LOCALES.ar = {
   "logs.noErrors": "لا أخطاء منذ بدء الخادم.",
   "logs.noWarnOrErr": "لا تحذيرات ولا أخطاء منذ بدء الخادم.",
   "models.unloadTitle": "تفريغ {id}؛ الطلب التالي يعيد تحميله"
+},
+  states: {
+  "idle": "خامل",
+  "generating": "جارٍ التوليد",
+  "reading": "جارٍ القراءة",
+  "loading": "جارٍ التحميل",
+  "unloaded": "غير محمّل",
+  "asleep": "في وضع السكون",
+  "starting": "جارٍ البدء",
+  "failed": "فشل",
+  "queued": "في الانتظار",
+  "completed": "اكتمل",
+  "error": "خطأ"
 }
 };
