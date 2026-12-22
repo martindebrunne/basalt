@@ -59,6 +59,22 @@ class DeathNote(unittest.TestCase):
         self.assertIn("last log line: basalt serve: ready", got)
         self.assertNotIn("RAM", got)
 
+    def test_a_reload_reports_the_last_ending_not_the_new_child(self):
+        # during a reload the CURRENT child has no ending yet: the last engine's ending is the honest answer
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "engine.log"
+            path.write_text("basalt serve: ok\n")
+            fake = SimpleNamespace(silent_note=None, log_path=str(path), last_err="", loading=True, starting=False,
+                                   _last_end="the engine exited (code 1)", log_start=0,
+                                   proc=SimpleNamespace(poll=lambda: None),
+                                   _format_exit_status=ProcessEngine._format_exit_status)
+            got = ProcessEngine.death_note(fake)
+        self.assertEqual(got, "the engine exited (code 1)")
+
+    def test_death_note_is_getattr_safe_without_the_reload_flags(self):
+        # the fakes of this file carry no loading/starting/_last_end: the reload window must not KeyError them
+        self.assertIn("exited (code 2)", note("basalt serve: ok\n", 2))
+
     def test_empty_log(self):
         got = note("", None)
         self.assertNotIn("RAM", got)

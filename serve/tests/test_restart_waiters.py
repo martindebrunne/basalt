@@ -74,15 +74,32 @@ class RestartWaiters(unittest.TestCase):
         self.kill()
         restarter = threading.Thread(target=e.restart)               # what ensure_loaded does for the next request
         restarter.start()
-        time.sleep(0.2)
+        deadline = time.time() + 20                              # the restart's flags are the barrier, not a sleep
+        while not (getattr(e, "loading", False) or getattr(e, "starting", False)) and time.time() < deadline:
+            time.sleep(0.02)
+        entry = {}
+        entry_th = threading.Thread(target=self.entry_generate, args=(entry,))   # a request arriving mid-reload
+        entry_th.start()
         e.ctl.release()                                              # the request that held the lines is gone
         restarter.join(120)
         self.joined(threads)
+        entry_th.join(60)
+        self.assertFalse(entry_th.is_alive(), "an entry waiter hung")
+        self.assertEqual(entry.get("r"), "ok")
         self.assertEqual(out, {i: ("ok", "ok, done.") for i in range(3)})
         self.assertIsNot(e.proc, old_proc)
         self.assertIs(e.slot_cv, cv)                                 # the same condition variable and lock
         self.assertIs(e.ctl, ctl)
         self.clean()
+
+    def entry_generate(self, out):
+        """A request that reaches generate while the reload is in flight: it waits for the new engine, not a 503."""
+        try:
+            for _ in self.engine.generate_batched([1, 2, 3], 4, None, threading.Event()):
+                pass
+            out["r"] = "ok"
+        except Exception as e:      # noqa: BLE001 - reported by the assertions
+            out["r"] = repr(e)
 
     def test_waiters_go_on_with_the_new_engine_2_slots(self):
         self.go_on(2)
@@ -117,16 +134,13 @@ class RestartWaiters(unittest.TestCase):
         out, threads = self.waiters(2)
         self.kill()
 
-        def refuse(*a, **k):                    # as __init__ when the new engine exits before READY
-            e.proc = REAL_POPEN([sys.executable, "-c", "pass"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                text=True)
-            raise RuntimeError("the engine exited before it was ready")
-        e.__init__ = refuse
-        try:
-            with self.assertRaises(RuntimeError):
+        def refuse(*a, **k):
+            return REAL_POPEN([sys.executable, "-c", "pass"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True)
+
+        with mock.patch("serve.engine.lifeline.popen", refuse):
+            with self.assertRaisesRegex(RuntimeError, "exited before it was ready"):
                 e.restart(tries=1)
-        finally:
-            del e.__init__
         e.ctl.release()
         self.joined(threads)
         self.assertEqual([out[i][:2] for i in range(2)], [("http", 503)] * 2, out)

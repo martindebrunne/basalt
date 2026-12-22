@@ -42,6 +42,12 @@ class ConvLine(unittest.TestCase):
     def test_a_word_that_is_not_a_number_is_skipped(self):
         self.assertEqual(conversation_facts("CONV parked=2 bytes=x"), {"parked": 2})
 
+    def test_a_line_with_the_disk_tier_and_the_restore_split(self):
+        self.assertEqual(conversation_facts("CONV parked=2 bytes=3 evictions=4 refused=5 "
+                                            "disk=6 disk_bytes=7 restores_ram=8 restores_disk=9"),
+                         {"parked": 2, "bytes": 3, "evictions": 4, "refused": 5, "disk": 6,
+                          "disk_bytes": 7, "restores_ram": 8, "restores_disk": 9})
+
 
 FAKE = r'''
 import sys, time

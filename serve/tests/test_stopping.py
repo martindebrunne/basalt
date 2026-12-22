@@ -1,10 +1,13 @@
-"""Once shutdown has begun, a request still in flight does not start the engine again."""
+"""Once shutdown has begun, a request still in flight does not start the engine again; a supervisor's
+quit file stops the server the Ctrl+C way."""
 import json
 import os
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -82,6 +85,56 @@ class Stopping(unittest.TestCase):
         source = (ROOT / "serve/server.py").read_text()
         closers = source[source.index("closers = ["):]
         self.assertLess(closers.index("router.stop"), closers.index("s.engine"))
+
+
+class QuitFile(unittest.TestCase):
+    """--quit-file: a supervisor's stop file. The server sees it and takes Ctrl+C's path; without it
+    the file's absence changes nothing."""
+
+    def spawn(self, quit_file):
+        """The mock-engine server up to its ready line, or the test fails: a bounded wait (the timer's
+        kill ends the read loop when the server never comes up)."""
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        p = subprocess.Popen([sys.executable, "-m", "serve.server", "--mock-engine", "--port", str(port),
+                              "--quit-file", str(quit_file)], cwd=ROOT,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        timer = threading.Timer(30, p.kill)
+        timer.start()
+        try:
+            for line in p.stdout:
+                if "[server] ready" in line:
+                    break
+            else:
+                self.fail("the server never became ready")
+        finally:
+            timer.cancel()
+        return p
+
+    def test_the_quit_file_stops_the_server_cleanly(self):
+        with tempfile.TemporaryDirectory() as d:
+            quit_file = Path(d) / "quit"
+            p = self.spawn(quit_file)
+            quit_file.write_text("")
+            try:
+                out, _ = p.communicate(timeout=30)
+            finally:
+                p.kill()
+            self.assertEqual(p.returncode, 0, out)
+            self.assertIn("[server] stopped", out)
+            self.assertNotIn("Traceback", out)
+
+    def test_without_the_quit_file_the_server_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = self.spawn(Path(d) / "quit")           # never created
+            time.sleep(2.5)                            # the loop checks every second: nothing stops it
+            self.assertIsNone(p.poll())
+            p.terminate()
+            try:
+                p.communicate(timeout=30)
+            finally:
+                p.kill()
 
 
 if __name__ == "__main__":

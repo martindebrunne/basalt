@@ -110,8 +110,11 @@ Result Engine::slot_kv_back(int b, int64_t positions) {
             for (int j = 0; j < k; ++j) {
                 if (before[(size_t) j] < 0) continue;
                 std::string re;
-                if (!kv_release_side(kv_side(j), stage_state((size_t) j, b), before[(size_t) j], re, false))
-                    basalt::log::warn("basalt serve", "elastic KV: %s", re.c_str());
+                if (!kv_release_side(kv_side(j), stage_state((size_t) j, b), before[(size_t) j], re, false)) {
+                    // the string carries its own "elastic KV: " prefix when it has one; errors that never had it keep the wrapper's context
+                    if (re.rfind("elastic KV:", 0) != 0) re.insert(0, "elastic KV: ");
+                    basalt::log::warn("basalt serve", "%s", re.c_str());
+                }
             }
             if (!stages.empty()) regrow_due_ = true;   // a split side that fell short is mapped again later
             kv_short = short_now;
